@@ -1,96 +1,51 @@
 # Triển khai Platform lên cloud
 
-## Kiến trúc được chọn
+## Kiến trúc runtime
 
-Giai đoạn 1 dùng ba vùng trách nhiệm tách biệt:
+Runtime production gồm:
 
-1. **Platform Web/API** chạy bằng một pod Gunicorn trên K3s. Pod không có
-   Docker socket và chỉ dùng tối đa 1 CPU/1 GiB RAM.
-2. **Build Worker** là một VM riêng có Docker Engine. Platform kết nối qua SSH
-   private network để build, chạy test container và push image.
-3. **K3s runtime** chạy application từ immutable image đã push lên registry.
+1. **Flask Web/API** chạy Gunicorn trên K3s.
+2. **Celery Worker** nhận task qua Redis, claim pipeline nguyên tử trong
+   PostgreSQL và chạy `SOURCE → BUILD → TEST → PUSH → DEPLOY → VERIFY`.
+3. **PostgreSQL** là nguồn dữ liệu chuẩn; **Redis** là broker/result/realtime.
+4. **Build Worker VM** riêng có Docker Engine; Platform kết nối qua SSH private.
+5. **K3s** chạy application từ immutable image đã push lên registry.
 
-Docker xác nhận `DOCKER_HOST=ssh://user@host` là cách được hỗ trợ để điều khiển
-remote engine qua SSH. Khóa SSH này có quyền tương đương root trên riêng Build
-Worker, vì vậy VM phải chuyên dụng, chỉ mở cổng 22 từ private IP/CIDR của K3s,
-và không được dùng làm runtime node. Xem
-[Protect the Docker daemon socket](https://docs.docker.com/engine/security/protect-access/).
+Web/worker không mount Docker socket. Khóa SSH có quyền tương đương root trên
+Build Worker nên VM phải chuyên dụng, chỉ mở cổng 22 từ private CIDR của K3s.
 
-Không dùng chung Docker daemon với pod Platform. Build có thể dùng nhiều tài
-nguyên nhưng chỉ ảnh hưởng VM Build Worker; K3s và giao diện vẫn hoạt động.
-`PIPELINE_MAX_CONCURRENT=1` giới hạn một build toàn hệ thống. Test container bị
-giới hạn 512 MiB, 1 CPU và 256 PID.
+Deployment Platform hiện giữ một Pod `Recreate` vì file secret store còn nằm
+trên PVC `ReadWriteOnce`. Đây không còn là giới hạn của database/queue; việc mở
+rộng nhiều Pod sẽ làm sau khi chuyển file secret sang Vault/External Secrets.
 
-SQLite hiện là source of truth cho Application/Pipeline/Deployment/Job/Audit.
-Nó nằm trên PVC `ReadWriteOnce`, Deployment dùng `replicas: 1` và strategy
-`Recreate`. Web và pipeline worker là hai process/container riêng trong cùng
-Pod, dùng chung SQLite/PVC; không scale Pod trên một replica.
-Không tăng replicas. Khi cần HA/scale ngang, phải chuyển sang PostgreSQL và
-worker queue độc lập trước.
+## Yêu cầu tối thiểu
 
-## Registry
-
-Phương án ưu tiên là một **Docker Hub organization do Platform quản lý**:
-
-```text
-docker.io/<organization>/<application>-<service>:<commit-sha>
-```
-
-Developer không push bằng tài khoản cá nhân ở mỗi pipeline. Admin lưu một
-credential automation tại **CI/CD → Platform Container Registry**; mọi
-application mặc định tự động kế thừa và Platform đăng nhập bằng
-`--password-stdin`. Với Docker Team/Business, nên dùng
-[Organization Access Token](https://docs.docker.com/enterprise/security/access-tokens/)
-giới hạn quyền push theo repository. Với tài khoản miễn phí, dùng PAT riêng cho
-CI/CD, không dùng mật khẩu tài khoản.
-
-Image private cần một Kubernetes `imagePullSecret` chỉ có quyền pull. Credential
-push không được chép vào manifest, Pipeline Log, Job Log hay Audit Log.
-
-## Yêu cầu cloud tối thiểu
-
-- K3s: control plane 2 vCPU/4 GiB và worker 2 vCPU/4 GiB trở lên.
-- Build Worker: 4 vCPU/8 GiB, disk SSD 50 GiB trở lên.
-- Cả hai ở cùng VPC/private network.
-- Inbound Internet chỉ vào load balancer/Traefik cổng 80/443.
-- Build Worker chỉ nhận SSH cổng 22 từ K3s; không mở 2375/2376 công khai.
-- DNS cho `platform.<domain>` và TLS bằng cert-manager hoặc load balancer.
+- K3s control plane: 2 vCPU/4 GiB; worker: 2 vCPU/4 GiB trở lên.
+- Build Worker: 4 vCPU/8 GiB, SSD 50 GiB trở lên.
+- PostgreSQL 16 và Redis 7 managed hoặc Service bền vững, không nằm trong cùng
+  lifecycle với Pod Platform.
+- Cả hai VM ở cùng VPC/private network.
+- Internet inbound chỉ qua Traefik/load balancer 80/443.
+- DNS cho `platform.<domain>` và TLS.
 
 ## 1. Chuẩn bị Build Worker
-
-Tạo cặp khóa riêng cho Platform. Không đặt private key trong repository:
 
 ```bash
 ssh-keygen -t ed25519 -f /secure/path/platform-builder -C platform-builder
 cp ansible/inventories/platform-builder.example.ini /tmp/platform-builder.ini
 cp ansible/group_vars/platform_builders.example.yml \
   ansible/group_vars/platform_builders.yml
-```
 
-Điền private IP của VM vào inventory và public key vào
-`ansible/group_vars/platform_builders.yml`, sau đó:
-
-```bash
 ANSIBLE_LOCAL_TEMP=/tmp/platform-ansible-local \
 ansible-playbook \
   -i /tmp/platform-builder.ini \
   ansible/playbooks/install_platform_build_worker.yml
 ```
 
-Đối chiếu fingerprint SSH qua console/provider trước khi tạo `known_hosts`.
-Không tin mù quáng kết quả `ssh-keyscan`.
+Điền private IP/public key trước khi chạy. Đối chiếu fingerprint SSH qua
+console/provider; không tin mù quáng `ssh-keyscan`.
 
-Kiểm tra từ một máy trong private network:
-
-```bash
-DOCKER_HOST=ssh://platform-builder@<private-ip> \
-DOCKER_SSH_COMMAND="ssh -i /secure/path/platform-builder -o IdentitiesOnly=yes" \
-docker version
-```
-
-## 2. Build và push image Platform
-
-Dùng tag bất biến, ví dụ Git commit SHA:
+## 2. Build image bất biến
 
 ```bash
 docker build -t docker.io/<organization>/delivery-platform:<git-sha> .
@@ -98,81 +53,35 @@ docker login --username <automation-user>
 docker push docker.io/<organization>/delivery-platform:<git-sha>
 ```
 
-Image `delivery-platform:phase1-cloud` đã được build và smoke-test local. Khi
-triển khai thật phải thay `<organization>` và `<git-sha>`; không dùng `latest`.
+Không dùng `latest`. Registry token push không được xuất hiện trong manifest,
+pipeline log, job hoặc audit.
 
-## 3. Backup dữ liệu hiện tại
+## 3. Chuẩn bị PostgreSQL và Redis
 
-Script dùng SQLite backup API nên tạo snapshot nhất quán, kể cả khi database ở
-WAL mode. Thư mục backup có thể chứa registry/webhook secret; lưu nó trên ổ mã
-hóa và không commit:
+Nếu có SQLite legacy, chạy đầy đủ
+[postgresql-cutover.md](postgresql-cutover.md). Với cài đặt mới:
 
 ```bash
-python scripts/backup_platform_data.py \
-  --source instance \
-  --output /secure/backup
+DATABASE_URL='postgresql+psycopg2://platform:...@db/platform' \
+  python scripts/manage_database.py upgrade
+DATABASE_URL='postgresql+psycopg2://platform:...@db/platform' \
+  python scripts/manage_database.py check
 ```
 
-Giữ cả `app.db`, `registry_credentials.json` và `webhook_secrets.json` nếu có.
-Không cần copy `app.db-wal`/`app.db-shm`.
+Không chạy web/worker trước khi `check` đạt Alembic head. Bật Redis persistence
+và authentication/network policy theo dịch vụ đang dùng; PostgreSQL vẫn là
+nguồn bền vững cho run `Queued` nếu Redis tạm mất.
 
-## 4. Điền cấu hình không nhạy cảm
-
-Trước khi apply:
+## 4. Điền cấu hình
 
 - Thay `BUILD_WORKER_PRIVATE_IP` trong `k8s/platform/configmap.yaml`.
-- Thay `PLATFORM_ORG` và `PLATFORM_IMAGE_TAG` trong
-  `k8s/platform/deployment.yaml`.
-- Thay URL Prometheus/Grafana nếu stack dùng namespace/service khác.
-- Giữ `replicas: 1`, `PIPELINE_MAX_CONCURRENT: "1"`.
-
-Kiểm tra không còn placeholder:
-
-```bash
-grep -R "REPLACE_WITH\\|BUILD_WORKER_PRIVATE_IP\\|PLATFORM_ORG\\|PLATFORM_IMAGE_TAG" \
-  k8s/platform
-kubectl kustomize k8s/platform >/tmp/platform-rendered.yaml
-```
-
-Các placeholder trong file `*.example.yaml` là bình thường; rendered manifest
-không được còn placeholder.
-
-## 5. Tạo namespace, PVC và nạp dữ liệu
-
-```bash
-kubectl apply -f k8s/platform/namespace.yaml
-kubectl apply -f k8s/platform/pvc.yaml
-kubectl apply -f k8s/platform/data-loader.example.yaml
-kubectl wait -n platform-system \
-  --for=condition=Ready pod/platform-data-loader --timeout=120s
-```
-
-Copy từng file từ thư mục backup đã tạo:
-
-```bash
-kubectl cp /secure/backup/<snapshot>/app.db \
-  platform-system/platform-data-loader:/var/lib/platform/app.db
-kubectl cp /secure/backup/<snapshot>/registry_credentials.json \
-  platform-system/platform-data-loader:/var/lib/platform/registry_credentials.json
-```
-
-Chỉ copy `webhook_secrets.json` nếu file tồn tại. Sau khi đối chiếu kích thước,
-xóa pod loader:
-
-```bash
-kubectl delete pod -n platform-system platform-data-loader
-```
-
-Nếu đây là cài đặt mới, bỏ qua data loader; Platform sẽ tạo database và import
-legacy JSON idempotently lần đầu.
-
-## 6. Tạo Kubernetes Secret an toàn
-
-Tạo file tạm bên ngoài repository với quyền `0600`, dựa trên
-`k8s/platform/secret.example.yaml`. Ít nhất phải thay Flask secret, admin
-password và developer password khi database cũ còn `dev/dev123`.
-
-Tạo SSH Secret trực tiếp từ file; command line không chứa nội dung private key:
+- Thay `PLATFORM_ORG`, `PLATFORM_IMAGE_TAG` trong deployment.
+- Tạo `platform-runtime` từ `secret.example.yaml` ngoài repository, gồm
+  `DATABASE_URL`, `REDIS_URL`, Flask secret, password salt, bootstrap password
+  và SMTP production.
+- Tạo `platform-builder-ssh` trực tiếp từ private key/known_hosts.
+- Giữ `PIPELINE_MAX_CONCURRENT=4`, `PIPELINE_MAX_QUEUED=100` hoặc điều chỉnh theo
+  sức Build Worker.
 
 ```bash
 kubectl create secret generic platform-builder-ssh \
@@ -182,45 +91,47 @@ kubectl create secret generic platform-builder-ssh \
 kubectl apply -f /secure/path/platform-runtime-secret.yaml
 ```
 
-Production startup tự xoay `admin/admin123` và `dev/dev123` bằng hai giá trị
-Secret. Nếu credential thiếu hoặc dưới 12 ký tự, pod từ chối khởi động. Sau lần
-xoay đầu, có thể bỏ `PLATFORM_DEV_PASSWORD`; admin password vẫn cần cho database
-mới.
+Không in/dump nội dung Secret trong terminal nghiệm thu.
 
-## 7. Deploy và verify
+## 5. Render, dry-run và deploy
 
 ```bash
+kubectl kustomize k8s/platform > /tmp/platform-rendered.yaml
+kubectl apply --dry-run=server -f /tmp/platform-rendered.yaml
 kubectl apply -k k8s/platform
 kubectl rollout status -n platform-system deployment/platform --timeout=180s
 kubectl get pod,svc,pvc -n platform-system
-kubectl logs -n platform-system deployment/platform --tail=200
-kubectl port-forward -n platform-system service/platform 8000:80
 ```
 
-Từ máy local:
+Rendered manifest không được còn `PLATFORM_ORG`, `PLATFORM_IMAGE_TAG`,
+`BUILD_WORKER_PRIVATE_IP` hay `REPLACE_`.
+
+## 6. Smoke test
 
 ```bash
-curl --fail http://127.0.0.1:8000/healthz
-curl --fail http://127.0.0.1:8000/readyz
+curl --fail https://PLATFORM_HOST/healthz
+curl --fail https://PLATFORM_HOST/readyz
+kubectl -n platform-system logs deployment/platform -c platform --tail=100
+kubectl -n platform-system logs deployment/platform -c pipeline-worker --tail=100
 ```
-
-Copy và chỉnh `k8s/platform/ingress.example.yaml`, thay domain rồi apply. Chỉ
-bật `COOKIE_SECURE=true` khi truy cập qua HTTPS.
 
 Sau khi đăng nhập:
 
-1. CI/CD → Platform Container Registry.
-2. Admin lưu Docker Hub organization username và OAT/PAT hợp lệ một lần.
-3. Trigger Map pipeline và kiểm tra đủ SOURCE→VERIFY.
-4. Deploy version B rồi rollback về A.
-5. Xác minh `demo-nginx`, Job/Audit/Deployment History.
+1. Xác nhận user/project/RBAC, subscription/quota và application lịch sử.
+2. Lưu registry automation credential qua UI.
+3. Trigger hai pipeline của hai application; kiểm tra Celery nhận task và giới
+   hạn concurrency được giữ.
+4. Restart web: run `Queued` vẫn còn.
+5. Restart worker: queued run được phát lại; delivery trùng không chạy hai lần.
+6. Deploy version B, rollback A và xác nhận history/audit.
 
-## 8. Vận hành và nâng cấp
+## 7. Vận hành và rollback
 
-- Snapshot PVC/database định kỳ; kiểm thử restore.
-- Rotate registry token, webhook secret và builder SSH key.
-- Theo dõi disk của Build Worker; chỉ prune cache trong maintenance window.
-- Không chạy `docker system prune` trong khi pipeline đang active.
-- Không tăng Gunicorn worker process hoặc K3s replica ở Giai đoạn 1.
-- Scale ngang chỉ sau khi có PostgreSQL, distributed lock và queue worker
-  (Celery/RQ tương đương), rồi tách Web/API khỏi Pipeline Worker.
+- Backup PostgreSQL bằng `pg_dump --format=custom`; diễn tập restore định kỳ.
+- Redis không thay thế database backup.
+- Rotate registry token, SMTP credential, webhook secret và builder SSH key.
+- Không prune Docker trong khi pipeline active.
+- Rollback image Platform không được rollback database/PVC mù quáng. Đọc
+  downgrade revision; nếu migration dữ liệu không đảo ngược thì restore backup.
+- Nếu cutover SQLite thất bại trước khi mở traffic, dừng runtime mới và quay lại
+  source/backup SQLite theo tài liệu cutover.

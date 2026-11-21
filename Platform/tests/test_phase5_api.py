@@ -350,14 +350,76 @@ class WorkerAndRealtimeTests(unittest.TestCase):
             self.assertEqual(get_pipeline_run("active", database)["status"], "Running")
 
     def test_celery_redelivery_does_not_execute_pipeline_twice(self):
+        from flask import Flask
         from app.worker import run_pipeline
 
-        with patch("app.delivery_store.mark_pipeline_running", return_value=None), \
+        with patch("app.worker.get_worker_flask_app", return_value=Flask("worker-test")), \
+             patch("app.delivery_store.mark_pipeline_running", return_value=None), \
+             patch("app.delivery_store.get_pipeline_run", return_value={"status": "Running"}), \
              patch("app.modules.pipeline.engine._run_pipeline_safely") as execute:
             result = run_pipeline.apply(args=["run-redelivered"], task_id="delivery-2").get()
 
         self.assertEqual(result["status"], "not_claimed")
         execute.assert_not_called()
+
+    def test_celery_pipeline_executes_inside_flask_application_context(self):
+        from flask import Flask, has_app_context
+        from app.worker import run_pipeline
+
+        flask_app = Flask("worker-context-test")
+        claimed = {"id": "run-context", "status": "Running"}
+
+        def assert_context(_run):
+            self.assertTrue(has_app_context())
+
+        with patch("app.worker.get_worker_flask_app", return_value=flask_app), \
+             patch("app.delivery_store.mark_pipeline_running", return_value=claimed), \
+             patch("app.delivery_store.renew_pipeline_lease", return_value=True), \
+             patch(
+                 "app.modules.pipeline.engine._run_pipeline_safely",
+                 side_effect=assert_context,
+             ):
+            result = run_pipeline.apply(
+                args=["run-context"], task_id="delivery-context"
+            ).get()
+
+        self.assertEqual(result["status"], "Running")
+
+    def test_running_limit_leaves_extra_pipeline_queued(self):
+        from app.delivery_store import (
+            get_pipeline_run,
+            mark_pipeline_running,
+            replace_applications,
+            reserve_pipeline_run,
+            upsert_pipeline_run,
+        )
+
+        with TemporaryDirectory() as directory:
+            database = Path(directory) / "app.db"
+            replace_applications(
+                [_application("slot-a"), _application("slot-b")], database
+            )
+            first = _run("slot-run-a", "slot-a")
+            second = _run("slot-run-b", "slot-b")
+            first["status"] = second["status"] = "Queued"
+            with patch.dict(os.environ, {
+                "PIPELINE_MAX_CONCURRENT": "1",
+                "PIPELINE_MAX_QUEUED": "10",
+            }):
+                reserve_pipeline_run(first, database)
+                reserve_pipeline_run(second, database)
+                claimed = mark_pipeline_running("slot-run-a", "worker-a", database)
+                self.assertIsNotNone(claimed)
+                self.assertIsNone(
+                    mark_pipeline_running("slot-run-b", "worker-b", database)
+                )
+                stored = get_pipeline_run("slot-run-b", database)
+                self.assertEqual(stored["status"], "Queued")
+                claimed["status"] = "Success"
+                upsert_pipeline_run(claimed, database)
+                self.assertIsNotNone(
+                    mark_pipeline_running("slot-run-b", "worker-b", database)
+                )
 
     def test_realtime_helpers_are_safe_without_redis(self):
         from app.realtime import pipeline_log, pipeline_stage, pipeline_status
@@ -381,6 +443,41 @@ class WorkerAndRealtimeTests(unittest.TestCase):
                      patch("app.worker.run_pipeline.delay") as delay:
                     run = trigger_pipeline("phase5-app", actor=None)
                 delay.assert_called_once_with(run["id"])
+
+    def test_trigger_pipeline_remains_durable_when_redis_publish_fails(self):
+        from app.delivery_store import get_pipeline_run, replace_applications
+        from app.modules.pipeline.engine import trigger_pipeline
+
+        with TemporaryDirectory() as directory:
+            database = Path(directory) / "app.db"
+            with patch.dict(os.environ, {"DELIVERY_DATABASE_PATH": str(database)}):
+                replace_applications([_application()], database)
+                fake = object()
+                with patch("app.redis_client.get_redis", return_value=fake), \
+                     patch(
+                         "app.worker.run_pipeline.delay",
+                         side_effect=ConnectionError("redis unavailable"),
+                     ):
+                    run = trigger_pipeline("phase5-app", actor=None)
+
+                stored = get_pipeline_run(run["id"], database)
+                self.assertIsNotNone(stored)
+                self.assertEqual(stored["status"], "Queued")
+
+    def test_worker_redispatches_only_durable_queued_runs(self):
+        from app.worker import redispatch_queued_pipeline_runs
+
+        runs = [
+            {"id": "queued-1", "status": "Queued"},
+            {"id": "running-1", "status": "Running"},
+            {"id": "done-1", "status": "Success"},
+        ]
+        with patch("app.delivery_store.list_pipeline_runs", return_value=runs), \
+             patch("app.worker.run_pipeline.delay") as delay:
+            count = redispatch_queued_pipeline_runs()
+
+        self.assertEqual(count, 1)
+        delay.assert_called_once_with("queued-1")
 
 
 if __name__ == "__main__":

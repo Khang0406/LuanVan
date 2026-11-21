@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 
 class CloudRuntimeTests(unittest.TestCase):
-    def test_global_pipeline_limit_is_atomic(self):
+    def test_pipeline_waiting_queue_limit_is_atomic(self):
         from app.delivery_store import (
             initialize_schema,
             replace_applications,
@@ -31,7 +31,7 @@ class CloudRuntimeTests(unittest.TestCase):
             first = {
                 "id": "run-a",
                 "application_id": "app-a",
-                "status": "Running",
+                "status": "Queued",
                 "stages": [],
             }
             second = {
@@ -40,10 +40,10 @@ class CloudRuntimeTests(unittest.TestCase):
                 "status": "Queued",
                 "stages": [],
             }
-            with patch.dict(os.environ, {"PIPELINE_MAX_CONCURRENT": "1"}):
+            with patch.dict(os.environ, {"PIPELINE_MAX_QUEUED": "1"}):
                 reserve_pipeline_run(first, database)
                 with self.assertRaisesRegex(
-                    ValueError, "Build Worker đang đạt giới hạn"
+                    ValueError, "Hàng đợi deploy đã đạt giới hạn"
                 ):
                     reserve_pipeline_run(second, database)
 

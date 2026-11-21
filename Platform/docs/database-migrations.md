@@ -7,7 +7,7 @@ deploy phiên bản ứng dụng mới.
 Web từ chối khởi động và `/readyz` báo lỗi nếu PostgreSQL chưa ở revision
 `head`. SQLite chỉ được tự tạo schema trong test/development fallback.
 
-Revision hiện tại: `0002_account_email_verification`.
+Revision hiện tại: `0009_project_kubernetes_quotas`.
 
 ## Database mới
 
@@ -33,6 +33,30 @@ cố tạo lại bảng. Quy trình an toàn:
 
 `adopt-existing` chỉ stamp revision sau khi xác nhận đủ bảng và các cột bắt
 buộc; nó không sửa record nghiệp vụ.
+
+## Chuyển SQLite legacy sang PostgreSQL
+
+Không dùng `adopt-existing` cho SQLite. Công cụ cutover chỉ ghi vào một database
+PostgreSQL hoàn toàn trống, không xóa schema và mặc định chỉ chạy preflight:
+
+```bash
+python scripts/migrate_sqlite_to_postgres.py \
+  --source instance/app.db \
+  --database-url 'postgresql+psycopg2://platform:...@db/platform'
+
+python scripts/migrate_sqlite_to_postgres.py \
+  --source instance/app.db \
+  --database-url 'postgresql+psycopg2://platform:...@db/platform' \
+  --apply --confirm-target platform
+
+DATABASE_URL='postgresql+psycopg2://platform:...@db/platform' \
+  python scripts/manage_database.py check
+```
+
+Script xác định revision nguồn, dựng schema tương ứng, copy dữ liệu, nâng đến
+`head`, cập nhật sequence và đối chiếu số record. SQLite nguồn không bị sửa nên
+có thể rollback cấu hình trong cửa sổ cutover. Xem
+[postgresql-cutover.md](postgresql-cutover.md) để chạy đầy đủ.
 
 ## Tạo migration tiếp theo
 

@@ -285,7 +285,7 @@ class SecurityAndRuntimeTests(unittest.TestCase):
         self.assertEqual(set(containers), {"platform", "pipeline-worker"})
         self.assertEqual(
             containers["pipeline-worker"]["command"],
-            ["python", "-m", "app.pipeline_worker"],
+            ["python", "run_worker.py"],
         )
         for container in containers.values():
             security = container["securityContext"]

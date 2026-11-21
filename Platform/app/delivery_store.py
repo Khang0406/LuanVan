@@ -688,6 +688,18 @@ def mark_pipeline_running(
         if not row:
             connection.commit()
             return None
+        try:
+            max_concurrent = max(
+                1, int(os.getenv("PIPELINE_MAX_CONCURRENT", "4"))
+            )
+        except ValueError:
+            max_concurrent = 4
+        running_count = connection.execute(
+            "SELECT COUNT(*) FROM pipeline_runs WHERE status = 'Running'"
+        ).fetchone()[0]
+        if running_count >= max_concurrent:
+            connection.commit()
+            return None
         run = _decode(row)
         now = datetime.now(timezone.utc)
         timestamp = now.strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -847,7 +859,7 @@ def has_active_pipeline(application_id: str, path: Path | None = None) -> bool:
 
 
 def reserve_pipeline_run(run: dict[str, Any], path: Path | None = None) -> None:
-    """Atomically enforce per-application and platform-wide pipeline limits."""
+    """Atomically enforce one active run per app and a bounded waiting queue."""
     if _use_postgres(path):
         return _pg_backend().reserve_pipeline_run(run, path)
     initialize_schema(path)
@@ -864,19 +876,16 @@ def reserve_pipeline_run(run: dict[str, Any], path: Path | None = None) -> None:
                 f"Application đã có pipeline đang chạy hoặc chờ: {active['id']}"
             )
         try:
-            max_concurrent = max(
-                1, int(os.getenv("PIPELINE_MAX_CONCURRENT", "1"))
-            )
+            max_queued = max(1, int(os.getenv("PIPELINE_MAX_QUEUED", "100")))
         except ValueError:
-            max_concurrent = 1
-        active_count = connection.execute(
-            "SELECT COUNT(*) FROM pipeline_runs "
-            "WHERE status IN ('Queued', 'Running')"
+            max_queued = 100
+        queued_count = connection.execute(
+            "SELECT COUNT(*) FROM pipeline_runs WHERE status = 'Queued'"
         ).fetchone()[0]
-        if active_count >= max_concurrent:
+        if queued_count >= max_queued:
             raise ValueError(
-                "Build Worker đang đạt giới hạn "
-                f"{max_concurrent} pipeline đồng thời. Vui lòng thử lại sau."
+                "Hàng đợi deploy đã đạt giới hạn "
+                f"{max_queued} pipeline. Vui lòng thử lại sau."
             )
         _upsert_pipeline_run(connection, run)
         for position, stage in enumerate(run.get("stages", [])):

@@ -39,19 +39,21 @@ flowchart LR
 - **Celery Worker** (`celery -A app.worker.celery_app worker`) là process riêng,
   nhận task qua **Redis broker**, chạy `SOURCE → BUILD → TEST → PUSH → DEPLOY → VERIFY`.
   Tiến trình được publish realtime qua Redis Pub/Sub → SSE.
-- Web restart không đổi queue. Khi worker khởi động, run còn `Running` được kết
-  thúc ở trạng thái `Interrupted`; retry là thao tác có chủ ý, tạo run mới.
+- Web restart không đổi queue. Worker khởi động lại sẽ phát lại mọi record còn
+  `Queued`; atomic claim khiến delivery trùng không chạy pipeline hai lần. Chỉ
+  run `Running` có lease hết hạn mới chuyển `Interrupted`; operator review rồi
+  Retry để tạo run mới.
 - Application secret store, registry credential store và webhook secret store nằm
   trên cùng PVC `/var/lib/platform`.
 
 ## Giới hạn đồng thời
 
-`reserve_pipeline_run` giữ một active pipeline trên mỗi application và
-`PIPELINE_MAX_CONCURRENT` trên toàn Platform. Với SQLite (dev/test), giới hạn này
-được ép bằng `BEGIN IMMEDIATE` và chỉ chạy được 1 worker/1 web replica. Với
-PostgreSQL (`DATABASE_URL`), giới hạn dùng `pg_advisory_xact_lock`, queue chạy
-qua **Celery + Redis** nên có thể mở nhiều worker (`--concurrency`) và nhiều web
-replica. Tiến trình deploy được đẩy realtime qua Redis Pub/Sub + SSE
+`reserve_pipeline_run` giữ một active pipeline trên mỗi application và giới hạn
+số record chờ bằng `PIPELINE_MAX_QUEUED`. Lúc claim,
+`PIPELINE_MAX_CONCURRENT` giới hạn số run `Running` toàn Platform. SQLite
+(dev/test) khóa bằng `BEGIN IMMEDIATE`; PostgreSQL dùng
+`pg_advisory_xact_lock`, queue chạy qua **Celery + Redis** nên hỗ trợ nhiều
+worker process và nhiều request đồng thời. Tiến trình deploy được đẩy realtime qua Redis Pub/Sub + SSE
 (`/api/v1/pipeline/<id>/events`).
 
 ## Runtime production
@@ -80,7 +82,8 @@ delivery DB, thư mục dữ liệu ghi được và cấu hình production thi�
 
 ## Khả năng phục hồi
 
-Backup dùng SQLite online backup API và `PRAGMA integrity_check`. Archive chỉ
-có DB, manifest và metadata reference/key của secret. Plaintext credential
-không được sao chép. Sau restore phải nạp lại secret value từ Kubernetes Secret,
-password manager hoặc Vault rồi restart Pod.
+PostgreSQL backup dùng `pg_dump --format=custom` và phục hồi vào database mới
+bằng `pg_restore`. SQLite online backup chỉ dùng để chụp nguồn legacy trước
+cutover. Plaintext credential không được đưa vào archive; sau restore phải nạp
+lại secret value từ Kubernetes Secret, password manager hoặc Vault rồi restart
+Pod.

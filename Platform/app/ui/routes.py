@@ -738,7 +738,7 @@ def application_pipeline_trigger(application_id):
             f"Pipeline {pipeline_run['id']} đã được xếp hàng.",
         )
         flash(
-            f"Pipeline {pipeline_run['id']} đã vào SQLite queue (6 stages). "
+            f"Pipeline {pipeline_run['id']} đã được xếp vào hàng đợi (6 stages). "
             "Worker sẽ tự nhận task.",
             "info",
         )

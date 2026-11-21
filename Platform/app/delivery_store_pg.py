@@ -706,6 +706,9 @@ def mark_pipeline_running(
     lease_seconds = _lease_seconds(lease_seconds)
     initialize_schema(path)
     with _engine().begin() as conn:
+        conn.execute(
+            text("SELECT pg_advisory_xact_lock(hashtext('platform:pipeline:claim'))")
+        )
         row = conn.execute(
             text(
                 "SELECT payload::text AS payload FROM pipeline_runs "
@@ -714,6 +717,17 @@ def mark_pipeline_running(
             {"id": run_id},
         ).mappings().first()
         if not row:
+            return None
+        try:
+            max_concurrent = max(
+                1, int(os.getenv("PIPELINE_MAX_CONCURRENT", "4"))
+            )
+        except ValueError:
+            max_concurrent = 4
+        running_count = conn.execute(
+            text("SELECT COUNT(*) FROM pipeline_runs WHERE status = 'Running'")
+        ).scalar_one()
+        if running_count >= max_concurrent:
             return None
         run = json.loads(row["payload"])
         now = datetime.now(timezone.utc)
@@ -847,16 +861,16 @@ def reserve_pipeline_run(run: dict[str, Any], path: Path | None = None) -> None:
                 f"Application đã có pipeline đang chạy hoặc chờ: {active['id']}"
             )
         try:
-            max_concurrent = max(1, int(os.getenv("PIPELINE_MAX_CONCURRENT", "1")))
+            max_queued = max(1, int(os.getenv("PIPELINE_MAX_QUEUED", "100")))
         except ValueError:
-            max_concurrent = 1
-        active_count = conn.execute(
-            text("SELECT COUNT(*) FROM pipeline_runs WHERE status IN ('Queued', 'Running')")
-        ).scalar()
-        if active_count >= max_concurrent:
+            max_queued = 100
+        queued_count = conn.execute(
+            text("SELECT COUNT(*) FROM pipeline_runs WHERE status = 'Queued'")
+        ).scalar_one()
+        if queued_count >= max_queued:
             raise ValueError(
-                "Build Worker đang đạt giới hạn "
-                f"{max_concurrent} pipeline đồng thời. Vui lòng thử lại sau."
+                "Hàng đợi deploy đã đạt giới hạn "
+                f"{max_queued} pipeline. Vui lòng thử lại sau."
             )
         _upsert_pipeline_run(conn, run)
         for position, stage in enumerate(run.get("stages", [])):

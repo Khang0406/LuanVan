@@ -19,7 +19,11 @@ class Config:
     PLATFORM_PORT = int(os.getenv("PLATFORM_PORT", "8000"))
     TRUST_PROXY_COUNT = max(0, int(os.getenv("TRUST_PROXY_COUNT", "0")))
     PIPELINE_MAX_CONCURRENT = max(
-        1, int(os.getenv("PIPELINE_MAX_CONCURRENT", "1"))
+        1, int(os.getenv("PIPELINE_MAX_CONCURRENT", "4"))
+    )
+    PIPELINE_MAX_QUEUED = max(
+        PIPELINE_MAX_CONCURRENT,
+        int(os.getenv("PIPELINE_MAX_QUEUED", "100")),
     )
     PIPELINE_TASK_SOFT_TIME_LIMIT = max(
         60, int(os.getenv("PIPELINE_TASK_SOFT_TIME_LIMIT", "3300"))

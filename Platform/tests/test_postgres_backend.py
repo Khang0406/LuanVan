@@ -152,6 +152,53 @@ class PostgresBackendTests(unittest.TestCase):
 
         self.assertEqual(sum(claimed is not None for claimed in claims), 1)
 
+    def test_running_capacity_keeps_additional_pipeline_queued(self):
+        from unittest.mock import patch
+        from app.delivery_store import (
+            get_pipeline_run,
+            mark_pipeline_running,
+            replace_applications,
+            reserve_pipeline_run,
+            upsert_pipeline_run,
+        )
+
+        second_application_id = f"{self.application_id}-second"
+        replace_applications([
+            self._application(),
+            self._application(second_application_id),
+        ])
+        first = {
+            "id": f"capacity-{self.suffix}-a",
+            "application_id": self.application_id,
+            "status": "Queued",
+            "trigger_type": "Manual",
+            "created_at": "2026-01-01",
+            "updated_at": "2026-01-01",
+            "stages": [],
+        }
+        second = {
+            **first,
+            "id": f"capacity-{self.suffix}-b",
+            "application_id": second_application_id,
+        }
+        with patch.dict(os.environ, {
+            "PIPELINE_MAX_CONCURRENT": "1",
+            "PIPELINE_MAX_QUEUED": "10",
+        }):
+            reserve_pipeline_run(first)
+            reserve_pipeline_run(second)
+            claimed = mark_pipeline_running(first["id"], "capacity-worker-a")
+            self.assertIsNotNone(claimed)
+            self.assertIsNone(
+                mark_pipeline_running(second["id"], "capacity-worker-b")
+            )
+            self.assertEqual(get_pipeline_run(second["id"])["status"], "Queued")
+            claimed["status"] = "Success"
+            upsert_pipeline_run(claimed)
+            self.assertIsNotNone(
+                mark_pipeline_running(second["id"], "capacity-worker-b")
+            )
+
     def test_expired_lease_is_recovered(self):
         from app.delivery_store import (
             get_pipeline_run,

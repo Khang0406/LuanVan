@@ -95,9 +95,9 @@ classDiagram
     }
     
     class DataLayer {
-        +JSON Files (app/data/*.json)
-        +load_()
-        +save_()
+        +PostgreSQL (production)
+        +SQLite (dev/test fallback)
+        +Redis/Celery queue + realtime
     }
     
     class InfrastructureLayer {
@@ -113,22 +113,28 @@ classDiagram
 
 ## 3. Luồng thực thi CI/CD Pipeline (Sequence Diagram)
 
-Hệ thống có Pipeline Worker process riêng, nhận task bền vững từ SQLite queue
-và chạy 6 bước (Stages): SOURCE, BUILD, TEST, PUSH, DEPLOY, VERIFY.
+Hệ thống có Celery Worker process riêng, nhận task qua Redis; record `Queued`
+bền vững nằm trong PostgreSQL và atomic claim chống chạy trùng. Worker chạy 6
+bước (Stages): SOURCE, BUILD, TEST, PUSH, DEPLOY, VERIFY.
 
 ```mermaid
 sequenceDiagram
     actor Dev as Developer
     participant UI as Web UI
-    participant Pipe as Pipeline Engine (Thread)
+    participant DB as PostgreSQL
+    participant Queue as Redis/Celery
+    participant Pipe as Celery Worker
     participant Git as Git Repo
     participant Docker as Docker Engine
     participant Reg as Docker Registry
     participant K8S as Kubectl / K3s
 
     Dev->>UI: Bấm "Run Pipeline"
-    UI->>Pipe: _run_pipeline_thread(app, branch)
-    UI-->>Dev: Trả về trạng thái "Đang chạy"
+    UI->>DB: Persist pipeline Queued
+    UI->>Queue: Publish task
+    UI-->>Dev: Trả về trạng thái "Queued"
+    Queue->>Pipe: Deliver task
+    Pipe->>DB: Atomic claim + lease
     
     Note over Pipe: Stage 1: SOURCE
     Pipe->>Git: Clone repo & checkout branch

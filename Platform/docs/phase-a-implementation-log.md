@@ -1,5 +1,80 @@
 # Phase A — Nhật ký triển khai (Implementation Log)
 
+## Hoàn thiện runtime PostgreSQL + Redis/Celery (2026-11-21)
+
+### Database và công cụ cutover
+
+- Viết lại `migrate_sqlite_to_postgres.py` theo nguyên tắc không phá hủy:
+  mặc định chỉ preflight, source SQLite read-only, target PostgreSQL bắt buộc
+  hoàn toàn trống và `--apply` phải xác nhận đúng tên database.
+- Loại bỏ hoàn toàn hành vi `DROP SCHEMA public CASCADE` của script cũ.
+- Script nhận biết Alembic revision của nguồn; với database legacy có
+  `alembic_version` rỗng, revision được suy luận bằng các bảng/cột bắt buộc.
+- Target được dựng đúng revision nguồn trước khi copy, sau đó nâng đến `head` để
+  backfill Project, membership, RBAC, subscription và Kubernetes quota.
+- Copy toàn bộ cột tương thích thay vì chỉ năm trường user cũ; chuẩn hóa
+  JSON/Boolean/DateTime, cập nhật sequence và đối chiếu số record từng bảng.
+- Diễn tập bằng bản `instance/app.db` hiện tại sang PostgreSQL mới thành công:
+  **14 bảng/443 record nguồn**, gồm 3 application, 42 pipeline, 8 deployment,
+  29 job, 91 audit và 2 user; schema đích đạt revision
+  `0009_project_kubernetes_quotas` và backfill tạo 1 project/2 membership.
+
+### Queue và xử lý đồng thời
+
+- Tách hai giới hạn: `PIPELINE_MAX_QUEUED=100` kiểm soát hàng chờ;
+  `PIPELINE_MAX_CONCURRENT=4` kiểm soát số pipeline thật sự `Running`.
+- SQLite fallback dùng `BEGIN IMMEDIATE`; PostgreSQL dùng transaction advisory
+  lock để nhiều worker không thể đồng thời claim vượt giới hạn.
+- Celery task chạy trong Flask application context nên các bước deploy có thể
+  dùng SQLAlchemy Project/RBAC/quota an toàn.
+- Pipeline chưa có slot không bị mất: task Celery retry sau 5 giây và record
+  vẫn giữ `Queued`.
+- Đóng failure window giữa PostgreSQL commit và Redis publish: nếu publish lỗi,
+  request vẫn giữ record durable; worker startup phát lại mọi run `Queued`.
+  Atomic claim khiến delivery trùng trở thành no-op.
+- Lease/heartbeat tiếp tục phát hiện worker chết; chỉ run `Running` hết lease
+  mới chuyển `Interrupted`.
+
+### Runtime production và tài liệu
+
+- Kubernetes bỏ SQLite URL khỏi ConfigMap; `DATABASE_URL` và `REDIS_URL` chuyển
+  sang Secret, worker đổi sang `python run_worker.py`.
+- Bổ sung concurrency, queue bound, lease, heartbeat, Celery timeout,
+  visibility timeout và result retention cho manifest production.
+- Giữ một Pod tạm thời vì file secret store còn dùng PVC `ReadWriteOnce`, không
+  phải vì database/queue; có thể tách/scale sau khi đưa secret sang Vault.
+- Cập nhật kiến trúc, database migration, cloud/deployment runbook và
+  backup/restore. Thêm `docs/postgresql-cutover.md` với preflight, apply,
+  validation, smoke test và rollback.
+
+### File thay đổi chính
+
+- Runtime: `app/config.py`, `app/delivery_store.py`,
+  `app/delivery_store_pg.py`, `app/worker.py`,
+  `app/modules/pipeline/engine.py`, `app/ui/routes.py`.
+- Cutover: `scripts/migrate_sqlite_to_postgres.py`.
+- Kubernetes/config: `.env.example`, `Dockerfile`,
+  `k8s/platform/configmap.yaml`, `deployment.yaml`, `secret.example.yaml`.
+- Test: `tests/test_cloud_runtime.py`, `tests/test_phase4.py`,
+  `tests/test_phase5_api.py`, `tests/test_postgres_backend.py`.
+- Tài liệu: `README.md`, `docs/architecture.md`, `backup-restore.md`,
+  `cloud-deployment.md`, `database-migrations.md`, `deployment-runbook.md`,
+  `postgresql-cutover.md` và implementation log này.
+
+### Kiểm thử
+
+- Queue/worker/hardening trọng tâm: **32/32 OK**.
+- PostgreSQL integration thật trên container PostgreSQL 16: **7/7 OK**, gồm
+  CRUD, concurrency, exactly-once claim, lease recovery, queue/running capacity
+  và webhook idempotency.
+- Full regression: **222/222 OK**; 7 PostgreSQL integration test được skip đúng
+  thiết kế ở lượt mặc định không truyền database `_test`.
+- Kustomize render thành công. Server-side dry-run K3s chưa thể chạy vì máy ảo
+  cloud hết credit/không truy cập được API server; đây là bước nghiệm thu còn
+  lại, không ảnh hưởng kiểm thử local.
+
+Tài liệu vận hành chi tiết: `docs/postgresql-cutover.md`.
+
 ## Phase A.5.4 — Dashboard quota và cảnh báo (2026-11-11)
 
 ### Kết quả triển khai

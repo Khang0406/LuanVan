@@ -1,4 +1,5 @@
 import json
+import logging
 import time
 import uuid
 from datetime import datetime
@@ -31,6 +32,7 @@ from app.realtime import pipeline_stage, pipeline_status
 DATA_DIR = BASE_DIR / "app" / "data"
 PIPELINE_FILE = DATA_DIR / "pipeline_runs.json"
 DEFAULT_PIPELINE_FILE = PIPELINE_FILE
+LOGGER = logging.getLogger(__name__)
 
 PIPELINE_STAGES = [
     "SOURCE",
@@ -706,11 +708,22 @@ def _trigger_pipeline_after_quota(
     if redis_available():
         from app.worker import run_pipeline
 
-        run_pipeline.delay(pipeline_run["id"])
-        add_activity(
-            application, "PIPELINE",
-            f"Pipeline {run_id} đã vào Redis queue (Celery worker).", "Pending",
-        )
+        try:
+            run_pipeline.delay(pipeline_run["id"])
+            message = f"Pipeline {run_id} đã vào Redis queue (Celery worker)."
+        except Exception as exc:
+            # The database record is the durable source of truth. A worker
+            # startup redispatches Queued runs after Redis becomes available.
+            LOGGER.warning(
+                "Pipeline %s was persisted but could not be published to Redis: %s",
+                run_id,
+                exc,
+            )
+            message = (
+                f"Pipeline {run_id} đã được lưu ở trạng thái chờ; worker sẽ "
+                "gửi lại khi Redis sẵn sàng."
+            )
+        add_activity(application, "PIPELINE", message, "Pending")
     else:
         add_activity(application, "PIPELINE", f"Pipeline {run_id} queued (6 stages)", "Pending")
 

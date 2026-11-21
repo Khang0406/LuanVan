@@ -1,9 +1,9 @@
 # Demo script UI thứ 6
 
 > Kịch bản bảo vệ production Giai đoạn 4 nằm trong
-> `phase4-production-acceptance.md`. Luồng hiện tại dùng SQLite queue và
-> pipeline worker riêng; các mô tả “backend bổ sung sau” bên dưới là lịch sử của
-> prototype ban đầu.
+> `phase4-production-acceptance.md`. Runtime hiện tại dùng PostgreSQL làm nguồn
+> dữ liệu chuẩn và Redis/Celery cho pipeline worker; các mô tả “backend bổ sung
+> sau” bên dưới là lịch sử của prototype ban đầu.
 
 ## Mục tiêu demo
 

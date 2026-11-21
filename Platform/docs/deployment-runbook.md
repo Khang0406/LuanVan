@@ -4,7 +4,7 @@
 
 1. Xác nhận đúng kube-context: `kubectl config current-context`.
 2. Xác nhận namespace Platform là `platform-system`; xác nhận application mục
-   tiêu bằng ID và namespace trong UI/SQLite.
+   tiêu bằng ID, project và namespace trong UI/PostgreSQL.
 3. Ghi nhận Map và demo-nginx: Deployment ready, NodePort, PVC và HTTP status.
 4. Không apply nếu manifest còn placeholder `PLATFORM_ORG`, `PLATFORM_IMAGE_TAG`,
    `BUILD_WORKER_PRIVATE_IP` hoặc `REPLACE_`.
@@ -31,8 +31,10 @@ kubectl -n platform-system rollout status deployment/platform --timeout=180s
 kubectl -n platform-system get pod,svc,pvc
 ```
 
-Không scale Deployment trên một replica. Web và worker dùng chung SQLite/PVC.
-Không thay NodePort/PVC của Map hoặc demo-nginx.
+PostgreSQL và Redis là dịch vụ bền vững bên ngoài Pod. Hiện vẫn giữ Deployment
+một replica vì registry/webhook/application secret file dùng PVC `ReadWriteOnce`;
+đây không còn là giới hạn của database/queue. Không thay NodePort/PVC của Map
+hoặc demo-nginx.
 
 ## Smoke
 
@@ -54,7 +56,8 @@ thu, task `Queued` còn tồn tại và worker claim đúng một lần.
 - Nếu worker bị kill giữa stage, lần worker startup kế tiếp chuyển run đó thành
   `Interrupted`. Operator kiểm tra tác động stage rồi nhấn Retry; hệ thống không
   tự deploy lại một cách mù quáng.
-- Run `Queued` không bị web restart tác động.
+- Run `Queued` không bị web restart tác động. Worker startup tái phát các run
+  còn chờ; atomic claim bỏ qua delivery trùng.
 
 ## Rollback Platform
 
@@ -70,3 +73,12 @@ scope và deployment record pin digest.
 Secret. Chạy một alert `Firing`, sau đó `Resolved`; xác nhận đúng hai email và
 không có email lặp. Nếu không có credential, ghi blocker môi trường và dùng bằng
 chứng SMTP receiver cô lập Giai đoạn 3.
+
+## Database và queue production
+
+- `DATABASE_URL` phải là PostgreSQL; `REDIS_URL` phải trỏ đến Redis bền vững.
+- Chạy `python scripts/manage_database.py upgrade` bằng Job/terminal quản trị
+  trước khi rollout image mới, sau đó chạy `check`.
+- Không chạy migration đồng thời từ mọi web/worker replica.
+- Backup PostgreSQL bằng `pg_dump`; SQLite chỉ xuất hiện trong quy trình
+  cutover legacy tại [postgresql-cutover.md](postgresql-cutover.md).

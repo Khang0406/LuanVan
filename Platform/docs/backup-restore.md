@@ -1,58 +1,77 @@
 # Backup và restore
 
-## Phạm vi
+## Production PostgreSQL
 
-Backup chứa:
+PostgreSQL là nguồn dữ liệu chuẩn cho user, project/RBAC, quota, application,
+pipeline, deployment, job và audit. Backup phải chạy bằng account chỉ có quyền
+cần thiết, ghi vào kho mã hóa và không in URL/password vào log.
 
-- snapshot nhất quán của `app.db`;
-- `backup-manifest.json`;
-- `secret-metadata.json` chỉ gồm reference, key và metadata không nhạy cảm.
+Ví dụ backup logical:
 
-Backup không chứa application secret value, registry token/password hoặc GitHub
-webhook secret. Các giá trị này phải được bảo vệ riêng bằng Kubernetes Secret,
-password manager hoặc Vault. Không đóng gói plaintext secret store vào archive.
+```bash
+pg_dump --format=custom --no-owner --no-acl \
+  --file=/secure-backups/platform-TIMESTAMP.dump \
+  --host=POSTGRES_HOST --username=platform --dbname=platform
+```
 
-## Backup
+Dùng `.pgpass` mode 0600 hoặc secret injection của backup Job; không đặt password
+trên command line. `DATABASE_URL` của ứng dụng có prefix
+`postgresql+psycopg2://`, không truyền nguyên chuỗi đó cho `pg_dump`.
 
-Chạy trong maintenance window hoặc Job có mount PVC read-only phù hợp:
+Kiểm tra archive bằng `pg_restore --list`, checksum và kích thước khác 0. Không
+dùng chính disk/database server làm bản sao duy nhất; áp dụng retention và diễn
+tập restore định kỳ.
+
+Restore luôn vào database mới/trống:
+
+```bash
+createdb platform_restore_test
+pg_restore --exit-on-error --no-owner --no-acl \
+  --dbname=platform_restore_test \
+  /secure-backups/platform-TIMESTAMP.dump
+```
+
+Sau restore, đặt `DATABASE_URL` vào database test rồi chạy:
+
+```bash
+python scripts/manage_database.py check
+```
+
+Đối chiếu user, project, membership, application, pipeline, deployment, job,
+audit và quota trước khi đổi traffic. Redis result/broker data không thay thế
+PostgreSQL backup: record pipeline `Queued` là nguồn bền vững và worker startup
+sẽ phát lại sau khi Redis trở lại.
+
+## File secret trên PVC
+
+Registry credential, webhook secret và application secret hiện vẫn nằm trong
+file store trên PVC. Chúng không được đóng chung vào database dump hoặc Git.
+Backup các file này bằng cơ chế mã hóa riêng hoặc tái nạp từ Kubernetes Secret,
+password manager/Vault. `secret-metadata.json` chỉ được chứa reference/key và
+metadata không nhạy cảm.
+
+## SQLite legacy trước cutover
+
+`scripts/backup_platform_data.py` và `scripts/restore_platform_data.py` chỉ còn
+dùng cho SQLite fallback/dev hoặc để chụp nguồn trước
+[cutover PostgreSQL](postgresql-cutover.md):
 
 ```bash
 python scripts/backup_platform_data.py \
-  --source /var/lib/platform \
-  --output /var/lib/platform-backups
+  --source instance \
+  --output /secure/backup
 ```
 
-Script dùng SQLite online backup API, chạy integrity check và tạo file mode 0600
-trong thư mục mode 0700. Sao chép thư mục kết quả sang kho backup mã hóa và có
-retention; không dùng chính PVC Platform làm bản sao duy nhất.
+Script dùng SQLite online backup API, `PRAGMA integrity_check` và file mode
+0600. Giữ backup này trong suốt cửa sổ cutover; không copy `app.db-wal` hoặc
+`app.db-shm` riêng lẻ.
 
-## Restore
+## Nghiệm thu phục hồi
 
-1. Dừng web và worker để không còn writer.
-2. Xác nhận backup manifest có `secret_values_included: false`.
-3. Chụp một backup an toàn của trạng thái hiện tại.
-4. Chạy:
+Một bài diễn tập đạt khi:
 
-```bash
-python scripts/restore_platform_data.py \
-  --backup /secure-backups/platform-TIMESTAMP \
-  --destination /var/lib/platform
-```
-
-5. Rehydrate secret values từ nguồn bí mật có thẩm quyền.
-6. Khởi động lại Pod; kiểm tra `/healthz`, `/readyz` và worker log.
-7. Xác nhận application, deployment history, pipeline/job và audit đã trở lại.
-8. Chạy secret scan trên output nghiệm thu, không dump database hay Secret.
-
-Restore dùng file tạm và `os.replace`, xóa WAL/SHM cũ sau khi kiểm tra integrity.
-
-## Kịch bản vòng kín
-
-Automated test Giai đoạn 4 tạo application, queued pipeline, deployment pin
-digest, job và audit; backup; thay dữ liệu; restore; mở lại DB; xác nhận toàn bộ
-record và quét mọi file backup để bảo đảm sentinel secret không xuất hiện.
-
-Nghiệm thu cluster thật phải dùng namespace/application cô lập. Không sửa/xóa
-Map, demo-nginx hoặc PVC production. Backup metadata-only không tự phục hồi giá
-trị secret khi mất toàn bộ PVC; đây là giới hạn có chủ ý cho tới khi tích hợp
-Vault/KMS.
+- restore vào target tách biệt, không ghi đè production;
+- Alembic revision đúng `head` và schema check đạt;
+- số record nghiệp vụ quan trọng khớp;
+- `/readyz`, đăng nhập, tenant isolation và quota hoạt động;
+- không có plaintext secret trong dump, manifest hoặc log nghiệm thu.

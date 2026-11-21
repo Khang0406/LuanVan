@@ -22,6 +22,23 @@ BROKER_URL = os.getenv(
     "REDIS_URL", os.getenv("CELERY_BROKER_URL", "redis://localhost:6379/0")
 )
 RESULT_BACKEND = os.getenv("CELERY_RESULT_BACKEND", BROKER_URL)
+_worker_flask_app = None
+
+
+def get_worker_flask_app():
+    """Create one Flask application per Celery worker process.
+
+    Pipeline stages use Flask-SQLAlchemy for project, RBAC and quota checks.
+    Celery tasks therefore need the same application context as Web requests.
+    The app is created lazily so importing this module for CLI discovery or
+    unit tests does not connect to runtime dependencies.
+    """
+    global _worker_flask_app
+    if _worker_flask_app is None:
+        from app import create_app
+
+        _worker_flask_app = create_app()
+    return _worker_flask_app
 
 celery_app = Celery(
     "platform",
@@ -57,65 +74,105 @@ celery_app.conf.update(
 )
 
 
-@celery_app.task(name="platform.run_pipeline", bind=True, acks_late=True)
+@celery_app.task(
+    name="platform.run_pipeline",
+    bind=True,
+    acks_late=True,
+    max_retries=None,
+)
 def run_pipeline(self, pipeline_run_id: str) -> dict:
     """Claim and execute one pipeline; duplicate Celery deliveries are no-ops."""
-    from app.delivery_store import mark_pipeline_running, renew_pipeline_lease
-    from app.modules.pipeline.engine import _run_pipeline_safely
+    flask_app = get_worker_flask_app()
+    with flask_app.app_context():
+        from app.delivery_store import (
+            get_pipeline_run,
+            mark_pipeline_running,
+            renew_pipeline_lease,
+        )
+        from app.modules.pipeline.engine import _run_pipeline_safely
 
-    worker_id = self.request.id
-    lease_seconds = max(30, int(os.getenv("PIPELINE_LEASE_SECONDS", "300")))
-    run = mark_pipeline_running(
-        pipeline_run_id, worker_id=worker_id, lease_seconds=lease_seconds
-    )
-    if not run:
-        return {"pipeline_run_id": pipeline_run_id, "status": "not_claimed"}
+        worker_id = self.request.id
+        lease_seconds = max(30, int(os.getenv("PIPELINE_LEASE_SECONDS", "300")))
+        run = mark_pipeline_running(
+            pipeline_run_id, worker_id=worker_id, lease_seconds=lease_seconds
+        )
+        if not run:
+            stored = get_pipeline_run(pipeline_run_id)
+            if stored and stored.get("status") == "Queued":
+                raise self.retry(countdown=5, max_retries=None)
+            return {"pipeline_run_id": pipeline_run_id, "status": "not_claimed"}
 
-    stop_heartbeat = threading.Event()
-    heartbeat_interval = max(
-        5,
-        min(
-            lease_seconds // 3,
-            int(os.getenv("PIPELINE_HEARTBEAT_SECONDS", "30")),
-        ),
-    )
+        stop_heartbeat = threading.Event()
+        heartbeat_interval = max(
+            5,
+            min(
+                lease_seconds // 3,
+                int(os.getenv("PIPELINE_HEARTBEAT_SECONDS", "30")),
+            ),
+        )
 
-    def heartbeat() -> None:
-        while not stop_heartbeat.wait(heartbeat_interval):
-            if not renew_pipeline_lease(
-                pipeline_run_id, worker_id, lease_seconds=lease_seconds
-            ):
-                break
+        def heartbeat() -> None:
+            while not stop_heartbeat.wait(heartbeat_interval):
+                if not renew_pipeline_lease(
+                    pipeline_run_id, worker_id, lease_seconds=lease_seconds
+                ):
+                    break
 
-    heartbeat_thread = threading.Thread(
-        target=heartbeat,
-        name=f"pipeline-heartbeat-{pipeline_run_id}",
-        daemon=True,
-    )
-    heartbeat_thread.start()
-    try:
-        _run_pipeline_safely(run)
-        return {"pipeline_run_id": pipeline_run_id, "status": run.get("status")}
-    finally:
-        stop_heartbeat.set()
-        heartbeat_thread.join(timeout=heartbeat_interval + 1)
+        heartbeat_thread = threading.Thread(
+            target=heartbeat,
+            name=f"pipeline-heartbeat-{pipeline_run_id}",
+            daemon=True,
+        )
+        heartbeat_thread.start()
+        try:
+            _run_pipeline_safely(run)
+            return {"pipeline_run_id": pipeline_run_id, "status": run.get("status")}
+        finally:
+            stop_heartbeat.set()
+            heartbeat_thread.join(timeout=heartbeat_interval + 1)
+
+
+def redispatch_queued_pipeline_runs() -> int:
+    """Re-enqueue durable runs that were persisted while Redis was unavailable.
+
+    A duplicate Celery delivery is safe because ``mark_pipeline_running`` is an
+    atomic claim. This closes the failure window between committing a Queued run
+    to PostgreSQL and publishing its task to Redis.
+    """
+    from app.delivery_store import list_pipeline_runs
+
+    queued = [
+        run
+        for run in list_pipeline_runs()
+        if str(run.get("status", "")).lower() == "queued"
+    ]
+    for run in queued:
+        run_pipeline.delay(run["id"])
+    return len(queued)
 
 
 @worker_ready.connect
 def _on_worker_ready(sender, **kwargs) -> None:
-    """Recover only tasks whose owner stopped renewing an expired lease."""
+    """Recover expired owners and redispatch durable queued tasks."""
     try:
         from app.delivery_store import (
             migrate_default_json_state,
             recover_expired_pipeline_runs,
         )
 
-        migrate_default_json_state()
-        recovered = recover_expired_pipeline_runs()
+        flask_app = get_worker_flask_app()
+        with flask_app.app_context():
+            migrate_default_json_state()
+            recovered = recover_expired_pipeline_runs()
+            redispatched = redispatch_queued_pipeline_runs()
         if recovered:
             sender.app.log.info(
                 "Marked %d run(s) Interrupted after an earlier worker stopped.",
                 recovered,
+            )
+        if redispatched:
+            sender.app.log.info(
+                "Redispatched %d durable Queued run(s) to Redis.", redispatched
             )
     except Exception as exc:  # pragma: no cover - startup is best-effort
         sender.app.log.warning("Worker startup recovery failed: %s", exc)

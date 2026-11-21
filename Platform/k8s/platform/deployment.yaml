@@ -7,8 +7,8 @@ metadata:
     app.kubernetes.io/name: platform
     app.kubernetes.io/part-of: delivery-platform
 spec:
-  # SQLite is shared by one web process and one worker process in this pod.
-  # Do not scale this Deployment above one replica.
+  # PostgreSQL and Redis hold shared state. Keep one Pod until the filesystem
+  # secret stores are moved from this ReadWriteOnce PVC to an external backend.
   replicas: 1
   strategy:
     type: Recreate
@@ -76,7 +76,7 @@ spec:
         - name: pipeline-worker
           image: docker.io/PLATFORM_ORG/delivery-platform:PLATFORM_IMAGE_TAG
           imagePullPolicy: IfNotPresent
-          command: ["python", "-m", "app.pipeline_worker"]
+          command: ["python", "run_worker.py"]
           envFrom:
             - configMapRef:
                 name: platform-config
