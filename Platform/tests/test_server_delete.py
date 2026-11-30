@@ -20,6 +20,53 @@ def _server(server_id: str, name: str) -> dict:
 
 
 class ServerDeleteServiceTests(unittest.TestCase):
+    def test_add_server_does_not_run_external_tools_and_saves_inventory(self):
+        from app.modules.servers import service
+
+        with TemporaryDirectory() as directory:
+            data_dir = Path(directory)
+            servers_file = data_dir / "servers.json"
+
+            with patch.object(service, "DATA_DIR", data_dir), patch.object(
+                service, "SERVERS_FILE", servers_file
+            ), patch.object(service.subprocess, "run") as run:
+                server = service.add_server({
+                    "name": "worker-test",
+                    "ip": "192.0.2.20",
+                    "ssh_user": "platform",
+                    "ssh_port": "22",
+                    "role": "Worker",
+                })
+
+                run.assert_not_called()
+                self.assertEqual(server["status"], "New")
+                saved = next(
+                    item
+                    for item in service.load_servers()
+                    if item["id"] == "worker-test"
+                )
+                self.assertEqual(saved, server)
+
+    def test_sudo_check_missing_ansible_returns_result_not_exception(self):
+        from app.modules.servers import service
+
+        with TemporaryDirectory() as directory:
+            data_dir = Path(directory)
+            servers_file = data_dir / "servers.json"
+
+            with patch.object(service, "DATA_DIR", data_dir), patch.object(
+                service, "SERVERS_FILE", servers_file
+            ), patch.object(
+                service.subprocess,
+                "run",
+                side_effect=FileNotFoundError("ansible"),
+            ):
+                service.save_servers([_server("worker-one", "Worker one")])
+                success, message = service.test_sudo_nopasswd("worker-one")
+
+                self.assertFalse(success)
+                self.assertIn("Không tìm thấy lệnh Ansible", message)
+
     def test_delete_removes_only_target_and_generated_inventory(self):
         from app.modules.servers import service
 

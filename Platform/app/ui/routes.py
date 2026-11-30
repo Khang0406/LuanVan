@@ -212,8 +212,24 @@ def server_form():
             flash("Vui lòng nhập đầy đủ tên máy, IP, SSH user và vai trò.", "danger")
             return render_template("servers/form.html", form=request.form)
 
-        server = add_server(request.form)
-        record_audit("SERVER_CREATE", server["id"], "SUCCESS", f"Đã thêm server {server['name']} ({server['ip']}).")
+        try:
+            server = add_server(request.form)
+        except ValueError as exc:
+            flash(str(exc), "danger")
+            return render_template("servers/form.html", form=request.form)
+        except OSError as exc:
+            current_app.logger.exception("Không thể ghi inventory server")
+            flash(f"Không thể lưu server: {exc}", "danger")
+            return render_template("servers/form.html", form=request.form)
+        try:
+            record_audit(
+                "SERVER_CREATE",
+                server["id"],
+                "SUCCESS",
+                f"Đã thêm server {server['name']} ({server['ip']}).",
+            )
+        except Exception:
+            current_app.logger.exception("Không thể ghi audit log sau khi tạo server")
         flash(f"Đã lưu server {server['name']} ({server['ip']}).", "success")
         return redirect(url_for("ui.server_detail", server_id=server["id"]))
 

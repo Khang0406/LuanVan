@@ -81,7 +81,12 @@ def add_server(form: dict[str, Any]) -> dict[str, Any]:
     ip = form.get("ip", "").strip()
     ssh_user = form.get("ssh_user", "").strip()
     role = form.get("role", "Worker").strip()
-    ssh_port = int(form.get("ssh_port") or 22)
+    try:
+        ssh_port = int(form.get("ssh_port") or 22)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("SSH port phải là số nguyên.") from exc
+    if not 1 <= ssh_port <= 65535:
+        raise ValueError("SSH port phải nằm trong khoảng 1-65535.")
     ssh_key_path = form.get("ssh_key_path", "~/.ssh/id_ed25519").strip()
 
     server = {
@@ -106,11 +111,6 @@ def add_server(form: dict[str, Any]) -> dict[str, Any]:
     servers = [item for item in servers if item["id"] != server["id"] and item["ip"] != ip]
     servers.append(server)
     save_servers(servers)
-
-    # Tự động kiểm tra sudo NOPASSWD ngay sau khi thêm server
-    # Nếu VM đã có NOPASSWD → status = "Sudo Ready"
-    # Nếu chưa → status = "Sudo Needed" (cần bootstrap thủ công với sudo password)
-    _ = test_sudo_nopasswd(server["id"])
 
     return server
 
@@ -249,6 +249,12 @@ def test_ssh(server_id: str) -> tuple[bool, str]:
         completed = subprocess.run(command, capture_output=True, text=True, timeout=15, check=False)
         raw_output = (completed.stdout + completed.stderr).strip()
         success = completed.returncode == 0
+    except FileNotFoundError:
+        success = False
+        raw_output = "Không tìm thấy lệnh SSH trên máy chạy Platform. Cài OpenSSH Client hoặc chạy Platform bằng WSL."
+    except OSError as exc:
+        success = False
+        raw_output = f"Không thể chạy lệnh SSH: {exc}"
     except subprocess.TimeoutExpired:
         success = False
         raw_output = "SSH timeout sau 15 giây."
@@ -320,6 +326,12 @@ def bootstrap_sudo_nopasswd(server_id: str, sudo_password: str) -> tuple[bool, s
             )
             raw_output = (completed.stdout + completed.stderr).strip()
             success = completed.returncode == 0
+        except FileNotFoundError:
+            success = False
+            raw_output = "Không tìm thấy lệnh Ansible trên máy chạy Platform. Cài Ansible hoặc chạy Platform bằng WSL."
+        except OSError as exc:
+            success = False
+            raw_output = f"Không thể chạy lệnh Ansible: {exc}"
         except subprocess.TimeoutExpired:
             success = False
             raw_output = "Bootstrap sudo timeout sau 40 giây."
@@ -368,6 +380,12 @@ def test_sudo_nopasswd(server_id: str) -> tuple[bool, str]:
         completed = subprocess.run(command, capture_output=True, text=True, timeout=25, check=False)
         raw_output = (completed.stdout + completed.stderr).strip()
         success = completed.returncode == 0 and "root" in raw_output
+    except FileNotFoundError:
+        success = False
+        raw_output = "Không tìm thấy lệnh Ansible trên máy chạy Platform. Cài Ansible hoặc chạy Platform bằng WSL."
+    except OSError as exc:
+        success = False
+        raw_output = f"Không thể chạy lệnh Ansible: {exc}"
     except subprocess.TimeoutExpired:
         success = False
         raw_output = "Test sudo NOPASSWD timeout sau 25 giây."
@@ -427,6 +445,12 @@ def test_ansible_ping(server_id: str) -> tuple[bool, str]:
         completed = subprocess.run(command, capture_output=True, text=True, timeout=25, check=False)
         raw_output = (completed.stdout + completed.stderr).strip()
         success = completed.returncode == 0 and "pong" in raw_output
+    except FileNotFoundError:
+        success = False
+        raw_output = "Không tìm thấy lệnh Ansible trên máy chạy Platform. Cài Ansible hoặc chạy Platform bằng WSL."
+    except OSError as exc:
+        success = False
+        raw_output = f"Không thể chạy lệnh Ansible: {exc}"
     except subprocess.TimeoutExpired:
         success = False
         raw_output = "Ansible ping timeout sau 25 giây."

@@ -1,108 +1,141 @@
-{% extends 'base.html' %}{% block content %}
-<div class="d-flex justify-content-between align-items-center mb-3">
-  <div>
-    <h1>Server Inventory</h1>
-    <p class="text-muted">Danh sách tóm tắt các máy management/master/worker dùng để test SSH, Ansible và Kubernetes.</p>
+{% extends 'base.html' %}
+{% block content %}
+<header class="server-page-header">
+  <div class="server-page-intro">
+    <span class="server-eyebrow">INFRASTRUCTURE</span>
+    <h1>Máy chủ</h1>
+    <p>Quản lý máy chủ và kiểm tra kết nối SSH, Ansible trước khi triển khai Kubernetes.</p>
+    <span class="server-total"><strong>{{ servers|length }}</strong> máy chủ trong inventory</span>
   </div>
-  <div>
-    <a class="btn btn-primary" href="{{ url_for('ui.server_form') }}">+ Thêm server</a>
-    <a class="btn btn-outline-info ms-2" href="{{ url_for('ui.servers_scan') }}">🔍 Quét mạng</a>
+  <div class="server-page-actions">
+    <a class="btn server-scan-button" href="{{ url_for('ui.servers_scan') }}">Quét mạng</a>
+    <a class="btn btn-primary server-add-button" href="{{ url_for('ui.server_form') }}">+ Thêm máy chủ</a>
   </div>
-</div>
+</header>
 
 {% with messages = get_flashed_messages(with_categories=true) %}
   {% if messages %}
-    <div class="mb-3">
+    <div class="server-flash-messages mb-3">
       {% for category, message in messages %}
-        <div class="alert alert-{{ category }} mb-2" style="white-space: pre-wrap;">{{ message }}</div>
+        <div class="alert alert-{{ category }} mb-2" role="status">{{ message }}</div>
       {% endfor %}
     </div>
   {% endif %}
 {% endwith %}
 
-<div class="card soft-card mb-3">
-  <div class="card-body d-flex flex-wrap justify-content-between align-items-center gap-3">
+{% if servers %}
+<section class="server-bulk-card mb-4" aria-labelledby="server-bulk-title">
+  <div class="server-bulk-heading">
     <div>
-      <h5 class="mb-1">Kiểm tra kết nối hàng loạt</h5>
-      <p class="text-muted mb-0">Chọn các server cần kiểm tra/bootstrap trước khi cài Kubernetes. Log chi tiết nằm trong trang chi tiết từng server.</p>
+      <span class="server-eyebrow server-eyebrow-muted">QUICK ACTIONS</span>
+      <h2 id="server-bulk-title">Kiểm tra kết nối</h2>
+      <p>Chọn máy chủ trong danh sách để chạy kiểm tra SSH hoặc Ansible. Bootstrap sudo áp dụng cho toàn bộ inventory.</p>
     </div>
-    <div class="d-flex flex-column gap-2">
-      <form id="bulk-test-form" method="post" action="{{ url_for('ui.servers_bulk_test') }}" class="d-flex flex-wrap gap-2">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        <button class="btn btn-outline-primary" type="submit" name="test_type" value="ssh">Test SSH</button>
-        <button class="btn btn-primary" type="submit" name="test_type" value="ansible">Test Ansible</button>
-      </form>
-      <form method="post" action="{{ url_for('ui.servers_bulk_bootstrap_sudo') }}" class="d-flex flex-wrap gap-2">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        {% for s in servers %}
-          <input type="hidden" name="server_ids" value="{{ s.id }}">
-        {% endfor %}
-        <input
-          class="form-control form-control-sm"
-          style="max-width: 260px;"
-          type="password"
-          name="sudo_password"
-          autocomplete="current-password"
-          placeholder="Sudo password (để trống nếu đã NOPASSWD)"
-        >
-        <button class="btn btn-warning btn-sm" type="submit">Bootstrap sudo NOPASSWD</button>
-        <div class="small text-muted" style="max-width: 400px;">
-          Nếu server đã có NOPASSWD sudo, để trống password. 
-          Nếu chưa, nhập sudo password (1 lần cho tất cả nếu dùng chung).
-        </div>
-      </form>
-    </div>
+    <span class="server-bulk-icon" aria-hidden="true">↗</span>
   </div>
-</div>
 
-<div class="card soft-card">
+  <div class="server-bulk-actions">
+    <form id="bulk-test-form" method="post" action="{{ url_for('ui.servers_bulk_test') }}" class="server-bulk-test-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button class="btn btn-outline-primary" type="submit" name="test_type" value="ssh">Test SSH đã chọn</button>
+      <button class="btn btn-primary" type="submit" name="test_type" value="ansible">Test Ansible đã chọn</button>
+    </form>
+
+    <form method="post" action="{{ url_for('ui.servers_bulk_bootstrap_sudo') }}" class="server-bulk-sudo-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      {% for s in servers %}
+        <input type="hidden" name="server_ids" value="{{ s.id }}">
+      {% endfor %}
+      <label class="visually-hidden" for="server-sudo-password">Sudo password</label>
+      <input
+        id="server-sudo-password"
+        class="form-control"
+        type="password"
+        name="sudo_password"
+        autocomplete="current-password"
+        placeholder="Sudo password (nếu cần)"
+      >
+      <button class="btn btn-warning" type="submit">Thiết lập NOPASSWD</button>
+      <p class="server-sudo-hint">Để trống nếu các máy đã cho phép sudo không cần mật khẩu.</p>
+    </form>
+  </div>
+</section>
+{% endif %}
+
+<section class="server-table-shell" aria-labelledby="server-table-title">
+  <div class="server-table-heading">
+    <div>
+      <h2 id="server-table-title">Danh sách máy chủ</h2>
+      <p>Chọn các máy cần kiểm tra; mở chi tiết để xem cấu hình và log.</p>
+    </div>
+    <span class="server-count-badge">{{ servers|length }} tổng cộng</span>
+  </div>
+
   <div class="table-responsive">
-    <table class="table align-middle mb-0">
+    <table class="table server-table align-middle mb-0">
       <thead>
         <tr>
-          <th>Chọn</th>
-          <th>Tên máy</th>
-          <th>IP</th>
+          <th class="server-select-column">
+            <span class="visually-hidden">Chọn</span>
+          </th>
+          <th>Máy chủ và kết nối</th>
           <th>Vai trò</th>
-          <th>SSH user</th>
           <th>Trạng thái</th>
-          <th>Kiểm tra lần cuối</th>
-          <th>Hành động</th>
+          <th>Lần kiểm tra</th>
+          <th>Thao tác</th>
         </tr>
       </thead>
       <tbody>
         {% for s in servers %}
         <tr>
-          <td>
-            <input class="form-check-input" type="checkbox" name="server_ids" value="{{ s.id }}" form="bulk-test-form" checked>
+          <td class="server-select-column">
+            <input
+              class="form-check-input server-select-checkbox"
+              type="checkbox"
+              name="server_ids"
+              value="{{ s.id }}"
+              form="bulk-test-form"
+              checked
+              aria-label="Chọn {{ s.name }} để kiểm tra"
+            >
           </td>
-           <td>
-             <a class="fw-semibold text-decoration-none" href="{{ url_for('ui.server_detail', server_id=s.id) }}">{{ s.name }}</a>
-             <div class="small text-muted" style="max-width: 300px">{% if s.preview %}{{ s.preview }}{% elif s.last_output %}Có log kiểm tra gần nhất{% else %}-{% endif %}</div>
-           </td>
-          <td><code>{{ s.ip }}</code></td>
-          <td>{{ s.role }}</td>
-          <td><code>{{ s.ssh_user }}</code></td>
           <td>
-             {% if s.status in ['Ready', 'Online', 'Sudo Ready'] %}
-               <span class="badge bg-success">{{ s.status }}</span>
-             {% elif s.status == 'Sudo Needed' %}
-               <span class="badge bg-warning text-dark">{{ s.status }}</span>
-             {% else %}
-               <span class="badge bg-danger">{{ s.status }}</span>
-             {% endif %}
+            <a class="server-name" href="{{ url_for('ui.server_detail', server_id=s.id) }}">{{ s.name }}</a>
+            <div class="server-connection-meta">
+              <span><span class="server-meta-label">IP</span><code>{{ s.ip }}</code></span>
+              <span><span class="server-meta-label">SSH</span><code>{{ s.ssh_user }}</code></span>
+            </div>
+            {% if s.preview or s.last_output %}
+            <div class="server-preview">
+              {{ s.preview if s.preview else 'Có log kiểm tra gần nhất' }}
+            </div>
+            {% endif %}
           </td>
-          <td>{{ s.last_check or '-' }}</td>
           <td>
-            <div class="d-flex flex-wrap gap-2">
-              <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('ui.server_detail', server_id=s.id) }}">Chi tiết</a>
+            <span class="server-role-badge {% if s.role == 'Master' %}server-role-master{% elif s.role == 'Worker' %}server-role-worker{% else %}server-role-default{% endif %}">
+              {{ s.role }}
+            </span>
+          </td>
+          <td>
+            {% if s.status in ['Ready', 'Online', 'Sudo Ready'] %}
+              <span class="server-status-badge server-status-online"><span></span>{{ s.status }}</span>
+            {% elif s.status == 'Sudo Needed' %}
+              <span class="server-status-badge server-status-warning"><span></span>{{ s.status }}</span>
+            {% else %}
+              <span class="server-status-badge server-status-offline"><span></span>{{ s.status }}</span>
+            {% endif %}
+          </td>
+          <td class="server-last-check">{{ s.last_check or '-' }}</td>
+          <td>
+            <div class="server-row-actions">
+              <a class="btn btn-sm server-action-detail" href="{{ url_for('ui.server_detail', server_id=s.id) }}">Chi tiết</a>
               <form method="post" action="{{ url_for('ui.server_test_ssh', server_id=s.id) }}">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                <button class="btn btn-sm btn-outline-primary" type="submit">Test SSH</button>
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button class="btn btn-sm btn-outline-primary" type="submit" aria-label="Test SSH cho {{ s.name }}">SSH</button>
               </form>
               <form method="post" action="{{ url_for('ui.server_test_ansible', server_id=s.id) }}">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                <button class="btn btn-sm btn-primary" type="submit">Test Ansible</button>
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button class="btn btn-sm btn-primary" type="submit" aria-label="Test Ansible cho {{ s.name }}">Ansible</button>
               </form>
               <form
                 method="post"
@@ -117,23 +150,27 @@
         </tr>
         {% else %}
         <tr>
-          <td colspan="8" class="text-center text-muted py-4">Chưa có server nào. Bấm “+ Thêm server” để thêm máy thật.</td>
+          <td colspan="6">
+            <div class="server-empty-state">
+              <span class="server-empty-icon" aria-hidden="true">＋</span>
+              <strong>Chưa có máy chủ nào</strong>
+              <p>Thêm máy chủ để bắt đầu kiểm tra SSH và triển khai Kubernetes.</p>
+              <a class="btn btn-primary" href="{{ url_for('ui.server_form') }}">Thêm máy chủ đầu tiên</a>
+            </div>
+          </td>
         </tr>
         {% endfor %}
       </tbody>
     </table>
   </div>
-</div>
+</section>
 
-<div class="card soft-card mt-3">
-  <div class="card-body">
-    <h5 class="mb-2">Cách test nhanh</h5>
-    <p class="text-muted mb-2">Sau khi thêm server, có thể test nhanh từ danh sách hoặc vào trang chi tiết để test sudo/bootstrap và xem raw output.</p>
-    <div class="d-flex flex-column gap-1">
-      <code>ssh <ssh_user>@<ip> hostname</code>
-      <code>ansible target -i app/data/ansible-<server_id>.ini -m ping -o</code>
-      <code>target | SUCCESS => {"changed": false, "ping": "pong"}</code>
-    </div>
+<aside class="server-tips mt-3">
+  <div>
+    <strong>Kiểm tra thủ công</strong>
+    <span>Các lệnh dưới đây có thể chạy từ máy điều khiển Platform.</span>
   </div>
-</div>
+  <code>ssh &lt;ssh_user&gt;@&lt;ip&gt; hostname</code>
+  <code>ansible target -i app/data/ansible-&lt;server_id&gt;.ini -m ping -o</code>
+</aside>
 {% endblock %}
