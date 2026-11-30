@@ -1,5 +1,24 @@
 # Phase A — Nhật ký triển khai (Implementation Log)
 
+## Đơn giản hóa Owner và role thành viên (2026-11-30)
+
+- Giữ Platform Admin là global role; mỗi project có đúng một Owner theo
+  `owner_user_id`; member mới chỉ chọn Developer hoặc Viewer.
+- Member mới mặc định Developer. Backend từ chối account chưa xác minh/Active và
+  từ chối role Operator/Auditor/Project Admin dù request được gửi thủ công.
+- Quyền `project:manage` và `member:manage` được khóa theo owner thật. Record
+  legacy mang `project_admin` không thể trở thành Owner thứ hai.
+- Operator/Auditor vẫn nằm trong catalog để không phá membership/database cũ,
+  nhưng được ẩn khỏi form; role legacy có thể chuyển về Developer/Viewer.
+- Bổ sung chuyển ownership có xác nhận mật khẩu: Owner mới nhận role nội bộ
+  Project Admin, Owner cũ thành Developer và ghi audit
+  `PROJECT_OWNER_TRANSFER`.
+- Không cần migration database. Tài liệu chi tiết:
+  `docs/project-role-simplification.md`.
+- Acceptance Project/RBAC/API token: **24/24 OK**.
+- Full regression: **226/226 OK**; 7 PostgreSQL integration test được skip ở
+  lượt mặc định không truyền database `_test`.
+
 ## Hoàn thiện runtime PostgreSQL + Redis/Celery (2026-11-21)
 
 ### Database và công cụ cutover

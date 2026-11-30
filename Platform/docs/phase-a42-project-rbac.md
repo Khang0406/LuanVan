@@ -1,5 +1,11 @@
 # Phase A.4.2 — RBAC theo project
 
+> Cập nhật 2026-11-30: UI quản lý thành viên đã được đơn giản thành Owner duy
+> nhất, Developer và Viewer. Operator/Auditor tiếp tục được giữ để tương thích
+> dữ liệu legacy nhưng không còn được gán mới. Quyền quản lý project/member dựa
+> vào `projects.owner_user_id`. Xem
+> [project-role-simplification.md](project-role-simplification.md).
+
 ## 1. Mục tiêu và kết quả
 
 A.4.2 thay các kiểm tra chuỗi role toàn cục trên application bằng quyền theo

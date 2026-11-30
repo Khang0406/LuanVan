@@ -147,6 +147,7 @@ class ProjectTenancyTests(unittest.TestCase):
             beta = db.session.get(Project, self.beta_id)
             bob = db.session.get(User, self.bob_id)
             membership = add_project_member(beta, "alice@example.com", bob)
+            self.assertEqual(membership.role.key, "developer")
             self.assertEqual(
                 {project.slug for project in list_accessible_projects(alice)},
                 {"alpha", "beta"},
@@ -171,6 +172,7 @@ class ProjectTenancyTests(unittest.TestCase):
             alpha = db.session.get(Project, self.alpha_id)
             alice = db.session.get(User, self.alice_id)
             bob_membership = add_project_member(alpha, "bob", alice)
+            self.assertEqual(bob_membership.role.key, "developer")
             owner_membership = ProjectMembership.query.filter_by(
                 project_id=alpha.id, user_id=alice.id
             ).one()
@@ -187,6 +189,27 @@ class ProjectTenancyTests(unittest.TestCase):
         self.assertEqual(response.status_code, 403)
         with self.app.app_context():
             self.assertIsNotNone(db.session.get(ProjectMembership, bob_membership_id))
+
+    def test_pending_account_cannot_be_added_to_project(self):
+        from app.db import db
+        from app.models import Project, User
+        from app.modules.projects.service import add_project_member
+
+        with self.app.app_context():
+            pending = User(
+                username="pending-member",
+                email="pending-member@example.com",
+                role="Developer",
+                status=User.STATUS_PENDING,
+                active=False,
+            )
+            pending.set_password("password-123")
+            db.session.add(pending)
+            db.session.commit()
+            alpha = db.session.get(Project, self.alpha_id)
+            owner = db.session.get(User, self.alice_id)
+            with self.assertRaisesRegex(ValueError, "xác minh"):
+                add_project_member(alpha, pending.email, owner)
 
     def test_new_application_is_bound_to_active_project(self):
         from app.delivery_store import list_applications

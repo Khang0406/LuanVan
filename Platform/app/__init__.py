@@ -162,6 +162,9 @@ def create_app(config_class=Config):
             "active_project_role": (
                 "Platform Admin"
                 if current_user.is_admin
+                else "Owner"
+                if active_project
+                and active_project.owner_user_id == current_user.id
                 else membership.role.name if membership and membership.role else ""
             ),
             "has_project_permission": lambda permission: has_permission(

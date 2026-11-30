@@ -44,6 +44,8 @@ ROLE_DEVELOPER = "developer"
 ROLE_OPERATOR = "operator"
 ROLE_VIEWER = "viewer"
 ROLE_AUDITOR = "auditor"
+MEMBER_ROLE_KEYS = (ROLE_DEVELOPER, ROLE_VIEWER)
+OWNER_ONLY_PERMISSIONS = {PROJECT_MANAGE, MEMBER_MANAGE}
 
 ROLE_DEFINITIONS = {
     ROLE_PROJECT_ADMIN: {
@@ -160,6 +162,25 @@ def get_membership(user: Any, project_id: int) -> ProjectMembership | None:
     )
 
 
+def is_project_owner(user: Any, project_id: int | None) -> bool:
+    """Return whether this principal owns the active project.
+
+    Ownership is stored on ``projects.owner_user_id`` and is intentionally not
+    inferred from the legacy ``project_admin`` role. This guarantees that one
+    project has only one owner even when old memberships still carry that role.
+    """
+    if project_id is None or not getattr(user, "is_authenticated", False):
+        return False
+    return (
+        Project.query.filter_by(
+            id=project_id,
+            owner_user_id=getattr(user, "id", None),
+            status=Project.STATUS_ACTIVE,
+        ).first()
+        is not None
+    )
+
+
 def has_permission(user: Any, permission: str, project_id: int | None) -> bool:
     if permission not in PERMISSIONS:
         return False
@@ -171,6 +192,10 @@ def has_permission(user: Any, permission: str, project_id: int | None) -> bool:
         if getattr(user, "platform_admin", False):
             return True
         membership = get_membership(user, project_id)
+        if permission in OWNER_ONLY_PERMISSIONS and not is_project_owner(
+            user, project_id
+        ):
+            return False
         return bool(
             membership
             and membership.role
@@ -182,6 +207,8 @@ def has_permission(user: Any, permission: str, project_id: int | None) -> bool:
         return False
     membership = get_membership(user, project_id)
     if not membership or not membership.role:
+        return False
+    if permission in OWNER_ONLY_PERMISSIONS and not is_project_owner(user, project_id):
         return False
     return any(item.key == permission for item in membership.role.permissions)
 
@@ -200,14 +227,31 @@ def permission_keys(user: Any, project_id: int | None) -> set[str]:
             if membership and membership.role
             else set()
         )
+        if not is_project_owner(user, project_id):
+            role_permissions -= OWNER_ONLY_PERMISSIONS
         return token_scopes & role_permissions
     if getattr(user, "is_admin", False):
         return set(PERMISSIONS)
     if project_id is None:
         return set()
     membership = get_membership(user, project_id)
-    return {item.key for item in membership.role.permissions} if membership and membership.role else set()
+    permissions = (
+        {item.key for item in membership.role.permissions}
+        if membership and membership.role
+        else set()
+    )
+    if not is_project_owner(user, project_id):
+        permissions -= OWNER_ONLY_PERMISSIONS
+    return permissions
 
 
 def role_options() -> list[RBACRole]:
-    return RBACRole.query.order_by(RBACRole.name).all()
+    """Roles assignable to ordinary project members.
+
+    Operator/Auditor and Project Admin remain in the catalog for backward
+    compatibility, but new membership management deliberately exposes only the
+    simple Developer/Viewer model. Ownership is transferred separately.
+    """
+    roles = RBACRole.query.filter(RBACRole.key.in_(MEMBER_ROLE_KEYS)).all()
+    by_key = {role.key: role for role in roles}
+    return [by_key[key] for key in MEMBER_ROLE_KEYS if key in by_key]

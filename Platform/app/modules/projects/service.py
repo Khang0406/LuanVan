@@ -11,11 +11,11 @@ from sqlalchemy.exc import IntegrityError
 from app.db import db
 from app.models import Project, ProjectMembership, User
 from app.modules.authorization.service import (
-    MEMBER_MANAGE,
+    MEMBER_ROLE_KEYS,
+    ROLE_DEVELOPER,
     ROLE_PROJECT_ADMIN,
-    ROLE_VIEWER,
     get_role,
-    has_permission,
+    is_project_owner,
     legacy_role_key,
 )
 
@@ -132,7 +132,11 @@ def can_access_project(user: Any, project_id: int) -> bool:
 
 
 def can_manage_project(user: Any, project: Project) -> bool:
-    return has_permission(user, MEMBER_MANAGE, project.id)
+    return bool(
+        getattr(user, "is_admin", False)
+        or getattr(user, "platform_admin", False)
+        or is_project_owner(user, project.id)
+    )
 
 
 def get_accessible_project(user: Any, project_id: int) -> Project | None:
@@ -214,7 +218,7 @@ def add_project_member(
     project: Project,
     identity: str,
     actor: User,
-    role_key: str = ROLE_VIEWER,
+    role_key: str = ROLE_DEVELOPER,
 ) -> ProjectMembership:
     normalized = identity.strip().lower()
     user = User.query.filter(
@@ -222,6 +226,10 @@ def add_project_member(
     ).first()
     if not user:
         raise ValueError("Không tìm thấy tài khoản với username/email đã nhập.")
+    if user.status != User.STATUS_ACTIVE or not user.active:
+        raise ValueError("Chỉ có thể thêm tài khoản đã xác minh và đang Active.")
+    if role_key not in MEMBER_ROLE_KEYS:
+        raise ValueError("Thành viên chỉ có thể là Developer hoặc Viewer.")
     role = get_role(role_key)
     membership = ProjectMembership.query.filter_by(
         project_id=project.id, user_id=user.id
@@ -257,14 +265,55 @@ def set_membership_role(
 ) -> tuple[str, str]:
     if membership.project_id != project.id:
         raise ValueError("Membership không thuộc project.")
-    if membership.user_id == project.owner_user_id and role_key != ROLE_PROJECT_ADMIN:
-        raise ValueError("Owner phải giữ role Project Admin.")
+    if membership.user_id == project.owner_user_id:
+        raise ValueError("Không thể đổi role của Owner; hãy chuyển ownership trước.")
+    if role_key not in MEMBER_ROLE_KEYS:
+        raise ValueError("Thành viên chỉ có thể là Developer hoặc Viewer.")
     role = get_role(role_key)
     old_role = membership.role.name
     membership.role = role
     membership.updated_at = datetime.now(timezone.utc)
     db.session.commit()
     return old_role, role.name
+
+
+def transfer_project_ownership(
+    project: Project,
+    target_membership: ProjectMembership,
+    actor: User,
+) -> tuple[User, User]:
+    """Transfer the single owner marker and normalize both membership roles."""
+    if not can_manage_project(actor, project):
+        raise ValueError("Chỉ Owner hoặc Platform Admin được chuyển ownership.")
+    if target_membership.project_id != project.id:
+        raise ValueError("Membership không thuộc project.")
+    if target_membership.status != ProjectMembership.STATUS_ACTIVE:
+        raise ValueError("Owner mới phải là thành viên đang hoạt động.")
+    if target_membership.user_id == project.owner_user_id:
+        raise ValueError("Người dùng này đã là Owner của project.")
+    if (
+        not target_membership.user
+        or target_membership.user.status != User.STATUS_ACTIVE
+        or not target_membership.user.active
+    ):
+        raise ValueError("Owner mới phải có tài khoản Active.")
+
+    previous_owner = db.session.get(User, project.owner_user_id)
+    previous_membership = ProjectMembership.query.filter_by(
+        project_id=project.id,
+        user_id=project.owner_user_id,
+    ).first()
+    if previous_owner is None or previous_membership is None:
+        raise ValueError("Project không có Owner/membership hợp lệ để chuyển.")
+
+    previous_membership.role = get_role(ROLE_DEVELOPER)
+    previous_membership.updated_at = datetime.now(timezone.utc)
+    target_membership.role = get_role(ROLE_PROJECT_ADMIN)
+    target_membership.updated_at = datetime.now(timezone.utc)
+    project.owner_user_id = target_membership.user_id
+    project.updated_at = datetime.now(timezone.utc)
+    db.session.commit()
+    return previous_owner, target_membership.user
 
 
 def set_membership_status(
@@ -311,6 +360,8 @@ def project_to_dict(project: Project, user: Any | None = None) -> dict[str, Any]
         payload["my_role"] = (
             "Platform Admin"
             if is_platform_admin
+            else "Owner"
+            if project.owner_user_id == getattr(user, "id", None)
             else membership.role.name if membership and membership.role else None
         )
         payload["permissions"] = sorted(permission_keys(user, project.id))

@@ -194,12 +194,12 @@ class ProjectRBACTests(unittest.TestCase):
         self.assertEqual(denied.status_code, 403)
         self.assertEqual(denied.get_json()["error"]["code"], "FORBIDDEN")
 
-    def test_project_admin_changes_role_and_owner_cannot_be_demoted(self):
+    def test_owner_changes_member_role_and_owner_cannot_be_demoted(self):
         client = self.client_for("owner")
         csrf = self.csrf(client)
         changed = client.post(
             f"/projects/{self.project_id}/members/{self.memberships['developer']}/role",
-            data={"csrf_token": csrf, "role": "operator"},
+            data={"csrf_token": csrf, "role": "viewer"},
         )
         self.assertEqual(changed.status_code, 302)
         blocked = client.post(
@@ -212,8 +212,96 @@ class ProjectRBACTests(unittest.TestCase):
         with self.app.app_context():
             developer = db.session.get(ProjectMembership, self.memberships["developer"])
             owner = db.session.get(ProjectMembership, self.memberships["owner"])
-            self.assertEqual(developer.role.key, "operator")
+            self.assertEqual(developer.role.key, "viewer")
             self.assertEqual(owner.role.key, "project_admin")
+
+    def test_member_role_options_are_only_developer_and_viewer(self):
+        from app.db import db
+        from app.models import ProjectMembership
+        from app.modules.authorization.service import role_options
+
+        with self.app.app_context():
+            self.assertEqual(
+                [role.key for role in role_options()],
+                ["developer", "viewer"],
+            )
+
+        client = self.client_for("owner")
+        rejected = client.post(
+            f"/projects/{self.project_id}/members/{self.memberships['viewer']}/role",
+            data={"csrf_token": self.csrf(client), "role": "operator"},
+        )
+        self.assertEqual(rejected.status_code, 302)
+        with self.app.app_context():
+            membership = db.session.get(
+                ProjectMembership, self.memberships["viewer"]
+            )
+            self.assertEqual(membership.role.key, "viewer")
+
+    def test_legacy_project_admin_membership_does_not_create_second_owner(self):
+        from app.db import db
+        from app.models import ProjectMembership, RBACRole
+
+        with self.app.app_context():
+            membership = db.session.get(
+                ProjectMembership, self.memberships["developer"]
+            )
+            membership.role = RBACRole.query.filter_by(key="project_admin").one()
+            db.session.commit()
+
+        client = self.client_for("developer")
+        response = client.post(
+            f"/projects/{self.project_id}/members/{self.memberships['viewer']}/role",
+            data={"csrf_token": self.csrf(client), "role": "developer"},
+        )
+        self.assertEqual(response.status_code, 403)
+
+    def test_owner_transfer_requires_password_and_is_atomic(self):
+        from app.db import db
+        from app.models import Project, ProjectMembership
+        from app.modules.authorization.service import MEMBER_MANAGE, has_permission
+
+        client = self.client_for("owner")
+        csrf = self.csrf(client)
+        endpoint = f"/projects/{self.project_id}/transfer-ownership"
+        denied = client.post(
+            endpoint,
+            data={
+                "csrf_token": csrf,
+                "membership_id": self.memberships["developer"],
+                "password": "wrong-password",
+            },
+        )
+        self.assertEqual(denied.status_code, 302)
+        with self.app.app_context():
+            project = db.session.get(Project, self.project_id)
+            self.assertEqual(
+                project.owner_user_id,
+                db.session.get(ProjectMembership, self.memberships["owner"]).user_id,
+            )
+
+        transferred = client.post(
+            endpoint,
+            data={
+                "csrf_token": csrf,
+                "membership_id": self.memberships["developer"],
+                "password": "password-123",
+            },
+        )
+        self.assertEqual(transferred.status_code, 302)
+        with self.app.app_context():
+            project = db.session.get(Project, self.project_id)
+            old_owner = db.session.get(
+                ProjectMembership, self.memberships["owner"]
+            )
+            new_owner = db.session.get(
+                ProjectMembership, self.memberships["developer"]
+            )
+            self.assertEqual(project.owner_user_id, new_owner.user_id)
+            self.assertEqual(new_owner.role.key, "project_admin")
+            self.assertEqual(old_owner.role.key, "developer")
+            self.assertFalse(has_permission(old_owner.user, MEMBER_MANAGE, project.id))
+            self.assertTrue(has_permission(new_owner.user, MEMBER_MANAGE, project.id))
 
     def test_auditor_reads_only_current_project_audit(self):
         from app.delivery_store import replace_audit_logs

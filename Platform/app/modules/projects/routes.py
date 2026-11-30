@@ -6,7 +6,6 @@ from app.models import ProjectMembership
 from app.modules.audit.service import record_audit
 from app.modules.auth.routes import role_required
 from app.modules.authorization.service import (
-    MEMBER_MANAGE,
     PERMISSIONS,
     PROJECT_MANAGE,
     QUOTA_MANAGE,
@@ -24,6 +23,7 @@ from app.modules.projects.service import (
     select_active_project,
     set_membership_role,
     set_membership_status,
+    transfer_project_ownership,
 )
 
 
@@ -112,6 +112,13 @@ def project_detail(project_id: int):
         project=project,
         can_manage=can_manage_project(current_user, project),
         roles=role_options(),
+        transfer_candidates=[
+            membership
+            for membership in project.memberships
+            if membership.user_id != project.owner_user_id
+            and membership.status == ProjectMembership.STATUS_ACTIVE
+            and membership.user.active
+        ],
     )
 
 
@@ -333,7 +340,7 @@ def project_member_add(project_id: int):
             project,
             request.form.get("identity", ""),
             current_user,
-            request.form.get("role", "viewer"),
+            request.form.get("role", "developer"),
         )
     except ValueError as exc:
         record_audit("PROJECT_MEMBER_ADD", project.slug, "FAILED", str(exc))
@@ -360,7 +367,7 @@ def project_member_role(project_id: int, membership_id: int):
     project = get_accessible_project(current_user, project_id)
     if not project:
         abort(404)
-    if not has_permission(current_user, MEMBER_MANAGE, project.id):
+    if not can_manage_project(current_user, project):
         abort(403)
     membership = db.session.get(ProjectMembership, membership_id)
     if not membership or membership.project_id != project.id:
@@ -392,6 +399,62 @@ def project_member_role(project_id: int, membership_id: int):
             },
         )
         flash(f"Đã đổi role thành {new_role}.", "success")
+    return redirect(url_for("projects.project_detail", project_id=project.id))
+
+
+@projects_bp.post("/<int:project_id>/transfer-ownership")
+@login_required
+def project_transfer_ownership(project_id: int):
+    project = get_accessible_project(current_user, project_id)
+    if not project:
+        abort(404)
+    if not can_manage_project(current_user, project):
+        abort(403)
+    try:
+        membership_id = int(request.form.get("membership_id", ""))
+    except (TypeError, ValueError):
+        abort(400)
+    membership = db.session.get(ProjectMembership, membership_id)
+    if not membership or membership.project_id != project.id:
+        abort(404)
+
+    if not current_user.check_password(request.form.get("password", "")):
+        record_audit(
+            "PROJECT_OWNER_TRANSFER",
+            project.slug,
+            "FAILED",
+            "Mật khẩu xác nhận không đúng.",
+            metadata={"project_id": project.id, "member_user_id": membership.user_id},
+        )
+        flash("Mật khẩu xác nhận không đúng.", "danger")
+        return redirect(url_for("projects.project_detail", project_id=project.id))
+
+    try:
+        previous_owner, new_owner = transfer_project_ownership(
+            project, membership, current_user
+        )
+    except ValueError as exc:
+        record_audit(
+            "PROJECT_OWNER_TRANSFER",
+            project.slug,
+            "FAILED",
+            str(exc),
+            metadata={"project_id": project.id, "member_user_id": membership.user_id},
+        )
+        flash(str(exc), "danger")
+    else:
+        record_audit(
+            "PROJECT_OWNER_TRANSFER",
+            project.slug,
+            "SUCCESS",
+            f"Chuyển Owner từ {previous_owner.username} sang {new_owner.username}.",
+            metadata={
+                "project_id": project.id,
+                "previous_owner_user_id": previous_owner.id,
+                "new_owner_user_id": new_owner.id,
+            },
+        )
+        flash(f"Đã chuyển quyền Owner cho {new_owner.username}.", "success")
     return redirect(url_for("projects.project_detail", project_id=project.id))
 
 

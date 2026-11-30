@@ -25,12 +25,29 @@
       <div class="col-md-6"><input class="form-control" name="identity" placeholder="Username hoặc email" required></div>
       <div class="col-md-3">
         <select class="form-select" name="role" required>
-          {% for role in roles %}<option value="{{ role.key }}">{{ role.name }}</option>{% endfor %}
+          {% for role in roles %}<option value="{{ role.key }}" {{ 'selected' if role.key == 'developer' else '' }}>{{ role.name }}</option>{% endfor %}
         </select>
       </div>
       <div class="col-md-3"><button class="btn btn-primary w-100" type="submit">Thêm thành viên</button></div>
     </form>
-    <div class="form-text">Tài khoản phải tồn tại và đã xác minh; role chỉ có hiệu lực trong project này.</div>
+    <div class="form-text">Tài khoản phải tồn tại và đã xác minh. Developer là mặc định; Viewer chỉ được xem.</div>
+
+    {% if transfer_candidates %}
+    <hr class="my-4">
+    <h5>Chuyển quyền Owner</h5>
+    <form class="row g-2" method="post" action="{{ url_for('projects.project_transfer_ownership', project_id=project.id) }}" onsubmit="return confirm('Owner hiện tại sẽ trở thành Developer. Tiếp tục?');">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="col-md-5">
+        <select class="form-select" name="membership_id" required>
+          <option value="" selected disabled>Chọn thành viên Active</option>
+          {% for membership in transfer_candidates %}<option value="{{ membership.id }}">{{ membership.user.username }} ({{ membership.user.email }})</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-md-4"><input class="form-control" type="password" name="password" placeholder="Mật khẩu hiện tại của bạn" autocomplete="current-password" required></div>
+      <div class="col-md-3"><button class="btn btn-outline-danger w-100" type="submit">Chuyển Owner</button></div>
+    </form>
+    <div class="form-text">Project luôn có đúng một Owner. Owner cũ trở thành Developer.</div>
+    {% endif %}
   </div>
 </div>
 {% endif %}
@@ -47,13 +64,16 @@
             <td>{{ membership.user.username }} {% if membership.user_id == project.owner_user_id %}<span class="badge bg-primary">Owner</span>{% endif %}</td>
             <td>{{ membership.user.email or '-' }}</td>
             <td>
-              {% if can_manage %}
+              {% if membership.user_id == project.owner_user_id %}
+              <span class="badge bg-primary">Owner</span>
+              {% elif can_manage %}
               <form class="d-flex gap-1" method="post" action="{{ url_for('projects.project_member_role', project_id=project.id, membership_id=membership.id) }}">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                <select class="form-select form-select-sm" name="role" {{ 'disabled' if membership.user_id == project.owner_user_id else '' }}>
+                <select class="form-select form-select-sm" name="role">
+                  {% if membership.role.key not in ['developer', 'viewer'] %}<option selected disabled>{{ membership.role.name }} (legacy)</option>{% endif %}
                   {% for role in roles %}<option value="{{ role.key }}" {{ 'selected' if membership.role_id == role.id else '' }}>{{ role.name }}</option>{% endfor %}
                 </select>
-                {% if membership.user_id != project.owner_user_id %}<button class="btn btn-sm btn-outline-primary" type="submit">Lưu</button>{% endif %}
+                <button class="btn btn-sm btn-outline-primary" type="submit">Lưu</button>
               </form>
               {% else %}{{ membership.role.name }}{% endif %}
             </td>
