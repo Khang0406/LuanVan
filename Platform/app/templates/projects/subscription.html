@@ -59,7 +59,13 @@
 </div></div>
 
 {% if pending_request %}
-<div class="alert alert-warning" id="upgrade-request"><strong>Yêu cầu nâng cấp đang chờ xử lý.</strong> Gói {{ pending_request.requested_plan.name }}, gửi lúc {{ pending_request.created_at.strftime('%d/%m/%Y %H:%M') }}. Không thể gửi thêm yêu cầu cho đến khi Admin xử lý.</div>
+<div class="alert alert-warning d-flex flex-wrap justify-content-between align-items-center gap-3" id="upgrade-request">
+  <div><strong>Yêu cầu nâng cấp đang chờ xử lý.</strong> Gói {{ pending_request.requested_plan.name }}, gửi lúc {{ pending_request.created_at.strftime('%d/%m/%Y %H:%M') }}. Không thể gửi thêm yêu cầu cho đến khi Admin xử lý.</div>
+  {% if can_request %}<form method="post" action="{{ url_for('projects.project_subscription_request_cancel', project_id=project.id, request_id=pending_request.id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button class="btn btn-sm btn-outline-danger" type="submit">Rút yêu cầu</button>
+  </form>{% endif %}
+</div>
 {% elif can_request %}
 <div class="card soft-card mb-4" id="upgrade-request"><div class="card-body p-4">
   <h5>Yêu cầu thay đổi gói</h5><p class="small text-muted">Không tích hợp thanh toán; Platform Admin sẽ xem xét yêu cầu.</p>

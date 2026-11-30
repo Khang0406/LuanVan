@@ -323,7 +323,6 @@ class PrometheusClient:
 # URL resolution — auto-detect Prometheus address from active cluster
 # ---------------------------------------------------------------------------
 
-_CLUSTERS_FILE = BASE_DIR / "app" / "data" / "clusters.json"
 _DEFAULT_PROMETHEUS_PORT = 30900
 
 _cached_prometheus_url: str = ""
@@ -333,7 +332,7 @@ _cached_prometheus_ts: float = 0.0
 def resolve_prometheus_url() -> str:
     """Return a reachable Prometheus URL from active clusters (newest first).
 
-    Tries each active cluster in ``clusters.json`` (most recent first)
+    Tries each active cluster in PostgreSQL (most recent first)
     and returns the URL of the first one whose ``/-/healthy`` responds.
     Results are cached for 60 seconds.
 
@@ -348,25 +347,21 @@ def resolve_prometheus_url() -> str:
 
     candidates: list[str] = []
 
-    if _CLUSTERS_FILE.exists():
-        try:
-            clusters = json.loads(_CLUSTERS_FILE.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, OSError):
-            clusters = []
-        if isinstance(clusters, list):
-            for cluster in reversed(clusters):
-                if cluster.get("status") != "active":
-                    continue
-                master_ip = cluster.get("master_ip", "").strip()
-                if not master_ip:
-                    continue
-                if master_ip.startswith("http://") or master_ip.startswith("https://"):
-                    if ":" not in master_ip.split("/")[2]:
-                        candidates.append(f"{master_ip}:{_DEFAULT_PROMETHEUS_PORT}")
-                    else:
-                        candidates.append(master_ip)
-                else:
-                    candidates.append(f"http://{master_ip}:{_DEFAULT_PROMETHEUS_PORT}")
+    from app.modules.clusters.service import load_clusters
+
+    for cluster in reversed(load_clusters()):
+        if cluster.get("status") != "active":
+            continue
+        master_ip = cluster.get("master_ip", "").strip()
+        if not master_ip:
+            continue
+        if master_ip.startswith("http://") or master_ip.startswith("https://"):
+            if ":" not in master_ip.split("/")[2]:
+                candidates.append(f"{master_ip}:{_DEFAULT_PROMETHEUS_PORT}")
+            else:
+                candidates.append(master_ip)
+        else:
+            candidates.append(f"http://{master_ip}:{_DEFAULT_PROMETHEUS_PORT}")
 
     candidates.append(Config.PROMETHEUS_URL)
 

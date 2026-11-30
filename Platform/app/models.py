@@ -562,3 +562,71 @@ class SubscriptionHistory(db.Model):
     to_plan = db.relationship("SubscriptionPlan", foreign_keys=[to_plan_id])
     actor = db.relationship("User", foreign_keys=[actor_user_id])
     request = db.relationship("SubscriptionUpgradeRequest", foreign_keys=[request_id])
+
+
+class InfrastructureCluster(db.Model):
+    """A K3s/Kubernetes cluster managed by the control plane."""
+
+    __tablename__ = "infrastructure_clusters"
+
+    id = db.Column(db.String(80), primary_key=True)
+    name = db.Column(db.String(120), nullable=False)
+    master_ip = db.Column(db.String(255), nullable=False, default="")
+    master_internal_ip = db.Column(db.String(255), nullable=False, default="")
+    status = db.Column(db.String(20), nullable=False, default="active", index=True)
+    created_at = db.Column(
+        db.DateTime(timezone=True), nullable=False,
+        default=lambda: datetime.now(timezone.utc), index=True,
+    )
+    updated_at = db.Column(
+        db.DateTime(timezone=True), nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+    )
+
+    servers = db.relationship(
+        "InfrastructureServer",
+        back_populates="cluster",
+        passive_deletes=True,
+    )
+
+
+class InfrastructureServer(db.Model):
+    """SSH/Ansible target with a separate private address for cluster traffic."""
+
+    __tablename__ = "infrastructure_servers"
+
+    id = db.Column(db.String(80), primary_key=True)
+    name = db.Column(db.String(120), nullable=False)
+    management_ip = db.Column(db.String(255), nullable=False, unique=True)
+    internal_ip = db.Column(db.String(255), nullable=False)
+    role = db.Column(db.String(20), nullable=False, default="Worker")
+    status = db.Column(db.String(30), nullable=False, default="New", index=True)
+    cpu = db.Column(db.String(40), nullable=False, default="-")
+    ram = db.Column(db.String(40), nullable=False, default="-")
+    ssh_user = db.Column(db.String(120), nullable=False)
+    ssh_port = db.Column(db.Integer, nullable=False, default=22)
+    ssh_key_path = db.Column(db.String(500), nullable=False, default="")
+    last_check = db.Column(db.DateTime(timezone=True), nullable=True)
+    last_output = db.Column(db.Text, nullable=False, default="")
+    ssh_status = db.Column(db.String(40), nullable=False, default="")
+    ansible_status = db.Column(db.String(40), nullable=False, default="")
+    sudo_status = db.Column(db.String(40), nullable=False, default="")
+    preview = db.Column(db.String(500), nullable=False, default="")
+    cluster_id = db.Column(
+        db.String(80),
+        db.ForeignKey("infrastructure_clusters.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    created_at = db.Column(
+        db.DateTime(timezone=True), nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+    )
+    updated_at = db.Column(
+        db.DateTime(timezone=True), nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+    )
+
+    cluster = db.relationship("InfrastructureCluster", back_populates="servers")

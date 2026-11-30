@@ -33,6 +33,7 @@ class DatabaseMigrationTests(unittest.TestCase):
                 "api_tokens",
                 "subscription_plans", "project_subscriptions",
                 "subscription_upgrade_requests", "subscription_history",
+                "infrastructure_servers", "infrastructure_clusters",
             } <= tables)
 
     def test_framework_migration_backfills_legacy_identity(self):

@@ -24,7 +24,7 @@
               <tr>
                 <th>Chọn</th>
                 <th>Server</th>
-                <th>IP</th>
+                <th>External IP / Internal IP</th>
                 <th>SSH user</th>
                 <th>Role khi cài</th>
               </tr>
@@ -36,7 +36,7 @@
                   <input class="form-check-input" type="checkbox" name="server_ids" value="{{ s.id }}" checked>
                 </td>
                 <td>{{ s.name }}</td>
-                <td><code>{{ s.ip }}</code></td>
+                <td><code>{{ s.ip }}</code><br><span class="small text-muted">K3s: {{ s.get('internal_ip') or s.ip }}</span></td>
                 <td><code>{{ s.ssh_user }}</code></td>
                 <td>
                   <select class="form-select form-select-sm" name="role_{{ s.id }}">

@@ -7,7 +7,7 @@ deploy phiên bản ứng dụng mới.
 Web từ chối khởi động và `/readyz` báo lỗi nếu PostgreSQL chưa ở revision
 `head`. SQLite chỉ được tự tạo schema trong test/development fallback.
 
-Revision hiện tại: `0009_project_kubernetes_quotas`.
+Revision hiện tại: `0011_server_ip_index`.
 
 ## Database mới
 

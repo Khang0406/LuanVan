@@ -2,7 +2,7 @@ from flask import Blueprint, abort, flash, redirect, render_template, request, u
 from flask_login import current_user, login_required
 
 from app.db import db
-from app.models import ProjectMembership
+from app.models import ProjectMembership, SubscriptionUpgradeRequest
 from app.modules.audit.service import record_audit
 from app.modules.auth.routes import role_required
 from app.modules.authorization.service import (
@@ -200,6 +200,50 @@ def project_subscription(project_id: int):
         history=list_subscription_history(project.id),
         can_request=can_request,
         can_sync=has_permission(current_user, QUOTA_MANAGE, project.id),
+    )
+
+
+@projects_bp.post(
+    "/<int:project_id>/subscription/requests/<int:request_id>/cancel"
+)
+@login_required
+def project_subscription_request_cancel(project_id: int, request_id: int):
+    project = get_accessible_project(current_user, project_id)
+    if not project:
+        abort(404)
+    if not can_manage_project(current_user, project):
+        abort(403)
+    upgrade_request = db.session.get(SubscriptionUpgradeRequest, request_id)
+    if not upgrade_request or upgrade_request.project_id != project.id:
+        abort(404)
+
+    from app.modules.subscriptions.service import (
+        SubscriptionError,
+        cancel_upgrade_request,
+    )
+
+    try:
+        item = cancel_upgrade_request(request_id, current_user)
+    except SubscriptionError as exc:
+        record_audit(
+            "SUBSCRIPTION_REQUEST_CANCEL",
+            str(request_id),
+            "FAILED",
+            str(exc),
+            metadata={"project_id": project.id, "request_id": request_id},
+        )
+        flash(str(exc), "danger")
+    else:
+        record_audit(
+            "SUBSCRIPTION_REQUEST_CANCEL",
+            str(item.id),
+            "SUCCESS",
+            "Owner đã rút yêu cầu thay đổi gói.",
+            metadata={"project_id": project.id, "request_id": item.id},
+        )
+        flash("Đã rút yêu cầu thay đổi gói.", "success")
+    return redirect(
+        url_for("projects.project_subscription", project_id=project.id)
     )
 
 

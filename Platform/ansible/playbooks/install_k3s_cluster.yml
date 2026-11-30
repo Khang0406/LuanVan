@@ -72,19 +72,20 @@
     - name: Install K3s server on master
       ansible.builtin.shell: |
         curl -sfL https://get.k3s.io | \
-        INSTALL_K3S_VERSION="{{ k3s_version | default('v1.29.6+k3s2') }}" \
-        K3S_TOKEN="{{ k3s_token | default('luanvan-k3s-demo-token') }}" \
+        INSTALL_K3S_VERSION="{{ k3s_version }}" \
+        K3S_TOKEN="{{ k3s_token }}" \
         sh -s - server \
           --write-kubeconfig-mode 644 \
-          --node-ip "{{ ansible_host }}" \
-          --advertise-address "{{ ansible_host }}" \
+          --node-ip "{{ k3s_node_ip | default(ansible_host) }}" \
+          --advertise-address "{{ k3s_node_ip | default(ansible_host) }}" \
+          --tls-san "{{ ansible_host }}" \
           --flannel-iface "{{ flannel_iface | default('enp0s8') }}"
       args:
         creates: /etc/systemd/system/k3s.service
 
     - name: Wait for K3s API on master
       ansible.builtin.wait_for:
-        host: "{{ ansible_host }}"
+        host: "{{ k3s_node_ip | default(ansible_host) }}"
         port: 6443
         delay: 5
         timeout: 180
@@ -107,10 +108,10 @@
     - name: Install K3s agent on worker
       ansible.builtin.shell: |
         curl -sfL https://get.k3s.io | \
-        INSTALL_K3S_VERSION="{{ k3s_version | default('v1.29.6+k3s2') }}" \
+        INSTALL_K3S_VERSION="{{ k3s_version }}" \
         K3S_URL="{{ k3s_server_url }}" \
-        K3S_TOKEN="{{ k3s_token | default('luanvan-k3s-demo-token') }}" \
-        sh -s - agent --node-ip "{{ ansible_host }}" --flannel-iface "{{ flannel_iface | default('enp0s8') }}"
+        K3S_TOKEN="{{ k3s_token }}" \
+        sh -s - agent --node-ip "{{ k3s_node_ip | default(ansible_host) }}" --flannel-iface "{{ flannel_iface | default('enp0s8') }}"
       args:
         creates: /etc/systemd/system/k3s-agent.service
 

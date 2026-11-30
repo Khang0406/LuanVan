@@ -11,8 +11,14 @@
         <input name="name" class="form-control" value="{{ form.get('name', '') }}" placeholder="b2204938-virtualbox" required>
       </div>
       <div class="col-md-6">
-        <label class="form-label">Địa chỉ IP</label>
-        <input name="ip" class="form-control" value="{{ form.get('ip', '') }}" placeholder="192.168.56.11" required>
+        <label class="form-label">External IP / IP dùng để SSH</label>
+        <input name="ip" class="form-control" value="{{ form.get('ip', '') }}" placeholder="35.197.137.78" required>
+        <div class="form-text">Máy chạy Platform phải kết nối được đến địa chỉ này.</div>
+      </div>
+      <div class="col-md-6">
+        <label class="form-label">Internal IP / IP node K3s</label>
+        <input name="internal_ip" class="form-control" value="{{ form.get('internal_ip', '') }}" placeholder="10.148.0.2">
+        <div class="form-text">Để trống nếu SSH và K3s dùng cùng một IP.</div>
       </div>
       <div class="col-md-4">
         <label class="form-label">SSH user</label>

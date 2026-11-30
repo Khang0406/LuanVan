@@ -404,14 +404,9 @@ def _ssh_cpu_memory(host: str, user: str, key_path: str, port: int) -> tuple[flo
 
 def node_metrics_via_ssh() -> list[dict[str, Any]]:
     """Collect CPU/memory from all servers via SSH (single call per node)."""
-    servers_file = BASE_DIR / "app" / "data" / "servers.json"
-    if not servers_file.exists():
-        return []
+    from app.modules.servers.service import load_servers
 
-    try:
-        servers = json.loads(servers_file.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError):
-        return []
+    servers = load_servers()
 
     nodes: list[dict[str, Any]] = []
     for srv in servers:

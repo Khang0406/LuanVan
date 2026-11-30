@@ -1334,7 +1334,7 @@ def _proxy_to_grafana(target_path: str, _redirects: int = 0) -> Any:
     forward_headers = {
         k: v for k, v in request.headers.items()
         if k.lower() in ("accept", "accept-encoding", "accept-language",
-                         "content-type", "origin", "referer", "user-agent",
+                         "content-type", "user-agent",
                          "x-requested-with", "cookie")
     }
 
@@ -1347,16 +1347,23 @@ def _proxy_to_grafana(target_path: str, _redirects: int = 0) -> Any:
             allow_redirects=False,
             timeout=30,
         )
-        if resp.status_code in (301, 302, 303, 307, 308):
-            loc = resp.headers.get("Location", "")
-            if "localhost:3000" in loc:
-                idx = loc.find("/d/")
-                if idx >= 0:
-                    return _proxy_to_grafana(f"/grafana{loc[idx:]}", _redirects + 1)
-            if loc.startswith("/"):
-                return _proxy_to_grafana(loc, _redirects + 1)
         ct = resp.headers.get("Content-Type", "text/html")
         response = Response(resp.content, status=resp.status_code, content_type=ct)
+
+        if resp.status_code in (301, 302, 303, 307, 308):
+            from urllib.parse import urlsplit
+
+            location = resp.headers.get("Location", "")
+            if location:
+                parsed = urlsplit(location)
+                if parsed.scheme and parsed.netloc:
+                    location = parsed.path or "/grafana/"
+                    if parsed.query:
+                        location = f"{location}?{parsed.query}"
+                if location.startswith("/") and not location.startswith("/grafana"):
+                    location = f"/grafana{location}"
+                response.headers["Location"] = location
+
         for key, val in resp.headers.items():
             if key.lower() in ("set-cookie",):
                 response.headers[key] = val

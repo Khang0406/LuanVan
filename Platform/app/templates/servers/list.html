@@ -102,7 +102,8 @@
           <td>
             <a class="server-name" href="{{ url_for('ui.server_detail', server_id=s.id) }}">{{ s.name }}</a>
             <div class="server-connection-meta">
-              <span><span class="server-meta-label">IP</span><code>{{ s.ip }}</code></span>
+              <span><span class="server-meta-label">External</span><code>{{ s.ip }}</code></span>
+              <span><span class="server-meta-label">Internal</span><code>{{ s.get('internal_ip') or s.ip }}</code></span>
               <span><span class="server-meta-label">SSH</span><code>{{ s.ssh_user }}</code></span>
             </div>
             {% if s.preview or s.last_output %}

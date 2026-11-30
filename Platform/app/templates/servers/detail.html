@@ -37,7 +37,8 @@
         </div>
         <div class="small d-grid gap-2">
           <div><strong>ID:</strong> <code>{{ server.id }}</code></div>
-          <div><strong>IP:</strong> <code>{{ server.ip }}</code></div>
+          <div><strong>External IP (SSH):</strong> <code>{{ server.ip }}</code></div>
+          <div><strong>Internal IP (K3s):</strong> <code>{{ server.get('internal_ip') or server.ip }}</code></div>
           <div><strong>Vai trò:</strong> {{ server.role }}</div>
           <div><strong>SSH user:</strong> <code>{{ server.ssh_user }}</code></div>
           <div><strong>SSH port:</strong> {{ server.get('ssh_port', 22) }}</div>

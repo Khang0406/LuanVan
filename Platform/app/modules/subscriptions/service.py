@@ -84,6 +84,22 @@ def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _require_project_owner(project: Project, actor: User) -> None:
+    """Protect subscription mutations even when called outside the web route."""
+    if not getattr(actor, "is_admin", False) and project.owner_user_id != actor.id:
+        raise SubscriptionError(
+            "Chỉ Owner của project mới được gửi hoặc rút yêu cầu thay đổi gói."
+        )
+
+
+def _require_platform_admin(actor: User) -> None:
+    """Keep approval and direct assignment exclusive to Platform Admin."""
+    if not getattr(actor, "is_admin", False):
+        raise SubscriptionError(
+            "Chỉ Platform Admin mới được duyệt hoặc gán gói sử dụng."
+        )
+
+
 def _dump_limits(limits: Mapping[str, int]) -> str:
     return json.dumps(dict(limits), sort_keys=True, separators=(",", ":"))
 
@@ -220,6 +236,7 @@ def submit_upgrade_request(
     reason: str,
     custom_values: Mapping[str, Any] | None = None,
 ) -> SubscriptionUpgradeRequest:
+    _require_project_owner(project, actor)
     # Serialize per-project request creation so only one pending request exists.
     Project.query.filter_by(id=project.id).with_for_update().one()
     pending = SubscriptionUpgradeRequest.query.filter_by(
@@ -248,6 +265,31 @@ def submit_upgrade_request(
     return upgrade_request
 
 
+def cancel_upgrade_request(
+    request_id: int,
+    actor: User,
+) -> SubscriptionUpgradeRequest:
+    """Withdraw a pending request without deleting its audit trail."""
+    item = (
+        SubscriptionUpgradeRequest.query.filter_by(id=request_id)
+        # requested_plan is eager-loaded with a LEFT JOIN. PostgreSQL rejects a
+        # blanket FOR UPDATE on the nullable side, so lock only the request row.
+        .with_for_update(of=SubscriptionUpgradeRequest)
+        .first()
+    )
+    if item is None:
+        raise SubscriptionError("Yêu cầu nâng cấp không tồn tại.")
+    _require_project_owner(item.project, actor)
+    if item.status != SubscriptionUpgradeRequest.STATUS_PENDING:
+        raise SubscriptionError("Chỉ có thể rút yêu cầu đang chờ xử lý.")
+    item.status = SubscriptionUpgradeRequest.STATUS_CANCELLED
+    item.reviewed_by_user_id = actor.id
+    item.reviewed_at = _utcnow()
+    item.admin_note = "Owner đã rút yêu cầu trước khi Admin xử lý."
+    db.session.commit()
+    return item
+
+
 def _apply_plan(
     project: Project,
     plan: SubscriptionPlan,
@@ -262,7 +304,8 @@ def _apply_plan(
     Project.query.filter_by(id=project.id).with_for_update().one()
     subscription = (
         ProjectSubscription.query.filter_by(project_id=project.id)
-        .with_for_update()
+        # plan is eager-loaded; only the mutable subscription row needs a lock.
+        .with_for_update(of=ProjectSubscription)
         .first()
     )
     if subscription is None:
@@ -297,9 +340,10 @@ def review_upgrade_request(
     decision: str,
     admin_note: str = "",
 ) -> SubscriptionUpgradeRequest:
+    _require_platform_admin(reviewer)
     item = (
         SubscriptionUpgradeRequest.query.filter_by(id=request_id)
-        .with_for_update()
+        .with_for_update(of=SubscriptionUpgradeRequest)
         .first()
     )
     if item is None:
@@ -339,13 +383,14 @@ def assign_plan(
     plan_key: str,
     custom_values: Mapping[str, Any] | None = None,
 ) -> ProjectSubscription:
+    _require_platform_admin(actor)
     plan = get_plan(plan_key)
     limits = validate_limits(custom_values or {}) if plan.is_custom else plan_limits(plan)
     now = _utcnow()
     for pending in SubscriptionUpgradeRequest.query.filter_by(
         project_id=project.id,
         status=SubscriptionUpgradeRequest.STATUS_PENDING,
-    ).with_for_update().all():
+    ).with_for_update(of=SubscriptionUpgradeRequest).all():
         pending.status = SubscriptionUpgradeRequest.STATUS_CANCELLED
         pending.reviewed_by_user_id = actor.id
         pending.reviewed_at = now

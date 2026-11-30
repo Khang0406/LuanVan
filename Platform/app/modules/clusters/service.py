@@ -1,39 +1,92 @@
 import shutil
 import subprocess
-from datetime import datetime
+import os
+import secrets
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from app.security import temporary_ansible_extra_vars
 
 from app.config import BASE_DIR
-from app.json_store import is_list_of_dicts, read_json, write_json
-from app.modules.servers.service import find_server, load_servers, save_servers
+from app.db import db
+from app.models import InfrastructureCluster, InfrastructureServer
+from app.modules.servers.service import find_server
 
 DATA_DIR = BASE_DIR / "app" / "data"
 GENERATED_INVENTORY = BASE_DIR / "ansible" / "inventories" / "generated" / "cluster.ini"
 INSTALL_CLUSTER_PLAYBOOK = BASE_DIR / "ansible" / "playbooks" / "install_k3s_cluster.yml"
 KUBECONFIG_HOST_PATH = Path.home() / ".kube" / "config"
-CLUSTERS_FILE = DATA_DIR / "clusters.json"
+K3S_TOKEN_PATH = BASE_DIR / "instance" / "k3s_cluster_token"
+GRAFANA_PASSWORD_PATH = BASE_DIR / "instance" / "grafana_admin_password"
+DEFAULT_K3S_VERSION = "v1.34.13+k3s1"
 
 
-def _ensure_clusters_file() -> None:
-    """Đảm bảo file clusters.json tồn tại."""
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    if not CLUSTERS_FILE.exists():
-        CLUSTERS_FILE.write_text("[]", encoding="utf-8")
+def _k3s_token() -> str:
+    configured = os.getenv("K3S_CLUSTER_TOKEN", "").strip()
+    if configured:
+        if len(configured) < 32:
+            raise ValueError("K3S_CLUSTER_TOKEN phải có ít nhất 32 ký tự.")
+        return configured
+    if K3S_TOKEN_PATH.exists():
+        token = K3S_TOKEN_PATH.read_text(encoding="utf-8").strip()
+        if len(token) >= 32:
+            return token
+        raise ValueError(f"Cluster token không hợp lệ tại {K3S_TOKEN_PATH}.")
+    K3S_TOKEN_PATH.parent.mkdir(parents=True, exist_ok=True)
+    token = secrets.token_urlsafe(48)
+    K3S_TOKEN_PATH.write_text(token + "\n", encoding="utf-8")
+    K3S_TOKEN_PATH.chmod(0o600)
+    return token
+
+
+def _grafana_admin_password() -> str:
+    configured = os.getenv("GRAFANA_ADMIN_PASSWORD", "").strip()
+    if configured:
+        if len(configured) < 16:
+            raise ValueError("GRAFANA_ADMIN_PASSWORD phải có ít nhất 16 ký tự.")
+        return configured
+    if GRAFANA_PASSWORD_PATH.exists():
+        password = GRAFANA_PASSWORD_PATH.read_text(encoding="utf-8").strip()
+        if len(password) >= 16:
+            return password
+        raise ValueError(f"Mật khẩu Grafana không hợp lệ tại {GRAFANA_PASSWORD_PATH}.")
+    GRAFANA_PASSWORD_PATH.parent.mkdir(parents=True, exist_ok=True)
+    password = secrets.token_urlsafe(24)
+    GRAFANA_PASSWORD_PATH.write_text(password + "\n", encoding="utf-8")
+    GRAFANA_PASSWORD_PATH.chmod(0o600)
+    return password
+
+
+def _cluster_dict(cluster: InfrastructureCluster) -> dict[str, Any]:
+    return {
+        "id": cluster.id,
+        "name": cluster.name,
+        "master_ip": cluster.master_ip,
+        "master_internal_ip": cluster.master_internal_ip,
+        "nodes": [
+            {
+                "server_id": server.id,
+                "name": server.name,
+                "ip": server.management_ip,
+                "internal_ip": server.internal_ip,
+                "role": server.role,
+            }
+            for server in sorted(cluster.servers, key=lambda item: (item.role != "Master", item.name))
+        ],
+        "created_at": cluster.created_at.strftime("%Y-%m-%d %H:%M:%S"),
+        "status": cluster.status,
+    }
 
 
 def load_clusters() -> list[dict[str, Any]]:
-    """Đọc danh sách cluster từ clusters.json."""
-    return read_json(CLUSTERS_FILE, [], is_list_of_dicts)
-
-
-def save_clusters(clusters: list[dict[str, Any]]) -> None:
-    """Ghi danh sách cluster vào clusters.json."""
-    if not is_list_of_dicts(clusters):
-        raise ValueError("clusters must be a list of objects")
-    write_json(CLUSTERS_FILE, clusters)
+    """Read cluster inventory from the application database."""
+    return [
+        _cluster_dict(cluster)
+        for cluster in InfrastructureCluster.query.order_by(
+            InfrastructureCluster.created_at, InfrastructureCluster.id
+        ).all()
+    ]
 
 
 def create_cluster(selected_nodes: list[dict[str, str]], name: str | None = None) -> str:
@@ -41,49 +94,43 @@ def create_cluster(selected_nodes: list[dict[str, str]], name: str | None = None
     Tạo một cluster mới và gán cluster_id cho tất cả server được chọn.
     Trả về cluster_id vừa tạo.
     """
-    clusters = load_clusters()
     cluster_id = name or f"cluster-{datetime.now().strftime('%y%m%d%H%M%S')}"
 
     # Tìm node master để lấy IP
     master_ip = ""
-    node_list: list[dict[str, Any]] = []
+    selected_servers: list[tuple[InfrastructureServer, str]] = []
     for node in selected_nodes:
         server_id = node.get("server_id", "").strip()
         role = node.get("role", "Worker").strip().lower()
-        server = find_server(server_id)
+        server = db.session.get(InfrastructureServer, server_id)
         if server:
-            node_list.append({
-                "server_id": server_id,
-                "name": server.get("name", server_id),
-                "ip": server.get("ip", ""),
-                "role": role.capitalize(),
-            })
+            selected_servers.append((server, role.capitalize()))
             if role == "master":
-                master_ip = server.get("ip", "")
+                master_ip = server.internal_ip or server.management_ip
+
+    if not selected_servers or not master_ip:
+        raise ValueError("Cluster cần ít nhất một master hợp lệ.")
+
+    master_server = next(server for server, role in selected_servers if role == "Master")
 
     # Tạo cluster record
-    cluster = {
-        "id": cluster_id,
-        "name": cluster_id,
-        "master_ip": master_ip,
-        "nodes": node_list,
-        "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-        "status": "active",
-    }
-
-    # Ghi cluster vào clusters.json
-    clusters = [c for c in clusters if c.get("id") != cluster_id]
-    clusters.append(cluster)
-    save_clusters(clusters)
-
-    # Cập nhật cluster_id cho từng server trong servers.json
-    servers = load_servers()
-    for node in node_list:
-        for srv in servers:
-            if srv["id"] == node["server_id"]:
-                srv["cluster_id"] = cluster_id
-                break
-    save_servers(servers)
+    cluster = db.session.get(InfrastructureCluster, cluster_id)
+    if cluster is None:
+        cluster = InfrastructureCluster(id=cluster_id, name=cluster_id)
+        db.session.add(cluster)
+    cluster.master_ip = master_server.management_ip
+    cluster.master_internal_ip = master_ip
+    cluster.status = "active"
+    cluster.updated_at = datetime.now(timezone.utc)
+    selected_ids = {server.id for server, _role in selected_servers}
+    InfrastructureServer.query.filter(
+        InfrastructureServer.cluster_id == cluster_id,
+        InfrastructureServer.id.notin_(selected_ids),
+    ).update({"cluster_id": None}, synchronize_session=False)
+    for server, role in selected_servers:
+        server.cluster_id = cluster_id
+        server.role = role
+    db.session.commit()
 
     return cluster_id
 
@@ -95,9 +142,11 @@ def _safe_host_alias(server: dict[str, Any]) -> str:
 
 
 def _server_inventory_line(server: dict[str, Any]) -> str:
+    internal_ip = server.get("internal_ip") or server["ip"]
     parts = [
         _safe_host_alias(server),
         f"ansible_host={server['ip']}",
+        f"k3s_node_ip={internal_ip}",
         f"ansible_user={server['ssh_user']}",
         f"ansible_port={server.get('ssh_port', 22)}",
         "ansible_ssh_common_args='-o StrictHostKeyChecking=accept-new'",
@@ -131,7 +180,10 @@ def build_cluster_inventory(selected_nodes: list[dict[str, str]]) -> tuple[bool,
     if not masters:
         return False, "Cần chọn ít nhất 1 máy Master.", ""
 
-    master_ip = masters[0]["ip"]
+    master_ip = masters[0].get("internal_ip") or masters[0]["ip"]
+    k3s_version = os.getenv("K3S_VERSION", DEFAULT_K3S_VERSION).strip()
+    token = _k3s_token()
+    grafana_password = _grafana_admin_password()
     lines = [
         "[masters]",
         *[_server_inventory_line(server) for server in masters],
@@ -145,8 +197,9 @@ def build_cluster_inventory(selected_nodes: list[dict[str, str]]) -> tuple[bool,
         "",
         "[k3s_cluster:vars]",
         "ansible_python_interpreter=/usr/bin/python3",
-        "k3s_version=v1.29.6+k3s2",
-        "k3s_token=k3s-cluster-secret-token-2026",
+        f"k3s_version={k3s_version}",
+        f"k3s_token={token}",
+        f"grafana_admin_password={grafana_password}",
         f"k3s_server_url=https://{master_ip}:6443",
         "",
     ]
@@ -154,7 +207,8 @@ def build_cluster_inventory(selected_nodes: list[dict[str, str]]) -> tuple[bool,
     content = "\n".join(lines)
     GENERATED_INVENTORY.parent.mkdir(parents=True, exist_ok=True)
     GENERATED_INVENTORY.write_text(content, encoding="utf-8")
-    return True, f"Đã sinh inventory: {GENERATED_INVENTORY.relative_to(BASE_DIR)}", content
+    safe_content = content.replace(token, "<redacted>").replace(grafana_password, "<redacted>")
+    return True, f"Đã sinh inventory: {GENERATED_INVENTORY.relative_to(BASE_DIR)}", safe_content
 
 
 def install_kubernetes(selected_nodes: list[dict[str, str]], sudo_password: str = "") -> tuple[bool, str, str]:

@@ -25,7 +25,6 @@ from app.config import BASE_DIR, Config
 # URL resolution — auto-detect Grafana address from active cluster
 # ---------------------------------------------------------------------------
 
-_CLUSTERS_FILE_GF = BASE_DIR / "app" / "data" / "clusters.json"
 _DEFAULT_GRAFANA_PORT = 30300
 
 _cached_grafana_url: str = ""
@@ -35,13 +34,12 @@ _cached_grafana_ts: float = 0.0
 def resolve_grafana_url() -> str:
     """Return a reachable Grafana URL from active clusters (newest first).
 
-    Tries each active cluster in ``clusters.json`` (most recent first)
+    Tries each active cluster in PostgreSQL (most recent first)
     and returns the URL of the first one whose ``/api/health`` responds.
     Results are cached for 60 seconds.
 
     Falls back to ``Config.GRAFANA_URL`` when no active cluster is reachable.
     """
-    import json
     import time
 
     global _cached_grafana_url, _cached_grafana_ts
@@ -51,25 +49,21 @@ def resolve_grafana_url() -> str:
 
     candidates: list[str] = []
 
-    if _CLUSTERS_FILE_GF.exists():
-        try:
-            clusters = json.loads(_CLUSTERS_FILE_GF.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, OSError):
-            clusters = []
-        if isinstance(clusters, list):
-            for cluster in reversed(clusters):
-                if cluster.get("status") != "active":
-                    continue
-                master_ip = cluster.get("master_ip", "").strip()
-                if not master_ip:
-                    continue
-                if master_ip.startswith("http://") or master_ip.startswith("https://"):
-                    if ":" not in master_ip.split("/")[2]:
-                        candidates.append(f"{master_ip}:{_DEFAULT_GRAFANA_PORT}")
-                    else:
-                        candidates.append(master_ip)
-                else:
-                    candidates.append(f"http://{master_ip}:{_DEFAULT_GRAFANA_PORT}")
+    from app.modules.clusters.service import load_clusters
+
+    for cluster in reversed(load_clusters()):
+        if cluster.get("status") != "active":
+            continue
+        master_ip = cluster.get("master_ip", "").strip()
+        if not master_ip:
+            continue
+        if master_ip.startswith("http://") or master_ip.startswith("https://"):
+            if ":" not in master_ip.split("/")[2]:
+                candidates.append(f"{master_ip}:{_DEFAULT_GRAFANA_PORT}")
+            else:
+                candidates.append(master_ip)
+        else:
+            candidates.append(f"http://{master_ip}:{_DEFAULT_GRAFANA_PORT}")
 
     candidates.append(Config.GRAFANA_URL)
 
@@ -96,6 +90,7 @@ CLUSTER_OVERVIEW_DASHBOARD = {
         "id": None,
         "uid": "cluster-overview",
         "title": "Cluster Overview",
+        "version": 2,
         "timezone": "browser",
         "refresh": "30s",
         "templating": {
@@ -258,6 +253,15 @@ CLUSTER_OVERVIEW_DASHBOARD = {
     },
     "overwrite": True,
 }
+
+# Provisioned dashboards must not rely on a browser-side default datasource.
+# Grafana 11 can render such panels without issuing a query after an upgrade or
+# when an older dashboard revision is cached. Pin every panel and target to the
+# provisioned Prometheus datasource explicitly.
+for _panel in CLUSTER_OVERVIEW_DASHBOARD["dashboard"]["panels"]:
+    _panel["datasource"] = "Prometheus"
+    for _target in _panel.get("targets", []):
+        _target["datasource"] = "Prometheus"
 
 # ---------------------------------------------------------------------------
 # GrafanaClient

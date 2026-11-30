@@ -39,8 +39,8 @@ vụ sau này.
 
 ## 4. Quy trình người dùng
 
-Project member được xem gói và limits. Chỉ Project Admin hoặc Platform Admin có
-`project:manage` mới gửi yêu cầu:
+Project member được xem gói và limits. Chỉ Owner của project hoặc Platform
+Admin mới gửi yêu cầu:
 
 ```text
 Chọn Pro/Custom + nhập lý do
@@ -50,7 +50,13 @@ Chọn Pro/Custom + nhập lý do
 ```
 
 Một project chỉ có một yêu cầu Pending tại một thời điểm. Request project A
-không hiển thị cho member project B.
+không hiển thị cho member project B. Owner có thể rút request Pending; hệ thống
+chuyển trạng thái sang `Cancelled` thay vì xóa để giữ đầy đủ audit trail. Sau đó
+Owner có thể gửi yêu cầu mới.
+
+Quyền được kiểm tra ở cả route và subscription service. Vì vậy Developer/Viewer
+không thể bỏ qua giao diện để gọi service gửi/rút yêu cầu; tương tự, user thường
+không thể gọi trực tiếp service review hoặc gán gói.
 
 ## 5. Quy trình Platform Admin
 
@@ -62,6 +68,9 @@ Trang `/admin/subscriptions` hỗ trợ:
 - gán Basic/Pro/Custom trực tiếp;
 - khi gán trực tiếp, mọi request Pending của project được chuyển Cancelled để
   không còn quyết định treo mâu thuẫn.
+
+Chỉ tài khoản Platform Admin mới được gọi nghiệp vụ approve/reject/direct
+assignment, kể cả khi service được tái sử dụng ngoài route Web.
 
 Mọi thao tác có audit với project ID, request ID, plan và limits; không lưu dữ
 liệu thanh toán vì luận văn không triển khai payment.
@@ -83,6 +92,8 @@ project/membership. Downgrade xóa đúng bốn bảng theo thứ tự foreign k
 
 - `/projects/<id>/subscription`: xem gói, limits, request và history.
 - `POST /projects/<id>/subscription`: gửi yêu cầu.
+- `POST /projects/<id>/subscription/requests/<request_id>/cancel`: Owner rút yêu
+  cầu Pending.
 - `/admin/subscriptions`: review và gán trực tiếp.
 - `GET /api/v1/projects/<id>/subscription`: trả plan/limits, vẫn kiểm tra tenant
   và project scope của session/API token.
@@ -107,8 +118,11 @@ project/membership. Downgrade xóa đúng bốn bảng theo thứ tự foreign k
 
 ## 9. Kết quả kiểm thử local
 
-- 33/33 test trọng tâm đạt: subscription, migration, REST API và API token.
-- Full regression chạy 191 test và đạt `OK`; trong đó 6 PostgreSQL integration
+- 10/10 acceptance test riêng của subscription đạt, gồm phân quyền hai lớp,
+  request/duplicate/cancel/resubmit, tenant isolation, approve/reject, audit và
+  direct Custom assignment.
+- Regression A.5.1–A.5.4 đạt 35/35 test.
+- Full regression chạy 230 test và đạt `OK`; trong đó 7 PostgreSQL integration
   test được skip khi chưa có database test an toàn với hậu tố `_test`.
 - Migration chạy thành công theo cả hai hướng rồi nâng lại:
   `upgrade head → downgrade base → upgrade head`.

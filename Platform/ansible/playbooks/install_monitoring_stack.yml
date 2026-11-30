@@ -39,7 +39,6 @@
     grafana_version: "11.2.0"
     grafana_storage: "5Gi"
     grafana_nodeport: 30300
-    grafana_admin_password: "admin"  # TODO: generate random or read from vault
 
   tasks:
     # ---- Namespace ----
@@ -144,6 +143,37 @@
                   ca_file: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
                   insecure_skip_verify: true
                 bearer_token_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+              - job_name: "kubernetes-cadvisor"
+                metrics_path: /metrics/cadvisor
+                kubernetes_sd_configs:
+                  - role: node
+                relabel_configs:
+                  - action: labelmap
+                    regex: __meta_kubernetes_node_label_(.+)
+                scheme: https
+                tls_config:
+                  ca_file: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+                  insecure_skip_verify: true
+                bearer_token_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+              - job_name: "node-exporter"
+                kubernetes_sd_configs:
+                  - role: pod
+                    namespaces:
+                      names: ["monitoring"]
+                relabel_configs:
+                  - source_labels: [__meta_kubernetes_pod_label_app]
+                    action: keep
+                    regex: node-exporter
+                  - source_labels: [__meta_kubernetes_pod_ip]
+                    action: replace
+                    target_label: __address__
+                    replacement: $1:9100
+                  - source_labels: [__meta_kubernetes_pod_node_name]
+                    action: replace
+                    target_label: instance
+              - job_name: "kube-state-metrics"
+                static_configs:
+                  - targets: ["kube-state-metrics.monitoring.svc.cluster.local:8080"]
         PROMCFG
       changed_when: true
 
@@ -246,6 +276,14 @@
         EOF
       changed_when: true
 
+    - name: Validate Grafana administrator password
+      ansible.builtin.assert:
+        that:
+          - grafana_admin_password is defined
+          - grafana_admin_password | length >= 16
+        fail_msg: "grafana_admin_password must be supplied and contain at least 16 characters"
+      no_log: true
+
     - name: Deploy Grafana
       ansible.builtin.shell: |
         kubectl apply -n {{ monitoring_namespace }} -f - <<EOF
@@ -282,9 +320,15 @@
                     - name: GF_SECURITY_ADMIN_PASSWORD
                       value: "{{ grafana_admin_password }}"
                     - name: GF_AUTH_ANONYMOUS_ENABLED
+                      value: "false"
+                    - name: GF_SECURITY_ALLOW_EMBEDDING
                       value: "true"
-                    - name: GF_AUTH_ANONYMOUS_ORG_ROLE
-                      value: "Viewer"
+                    - name: GF_SERVER_ROOT_URL
+                      value: "/grafana"
+                    - name: GF_SERVER_SERVE_FROM_SUB_PATH
+                      value: "true"
+                    - name: GF_SERVER_ENFORCE_DOMAIN
+                      value: "false"
                   ports:
                     - containerPort: 3000
                   volumeMounts:
@@ -422,4 +466,4 @@
       ansible.builtin.debug:
         msg:
           - "Prometheus: http://<master-ip>:{{ prometheus_nodeport }}"
-          - "Grafana:    http://<master-ip>:{{ grafana_nodeport }} (admin / {{ grafana_admin_password }})"
+          - "Grafana:    http://<master-ip>:{{ grafana_nodeport }} (admin / password stored by the control plane)"

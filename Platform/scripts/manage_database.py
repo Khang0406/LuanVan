@@ -94,6 +94,16 @@ EXPECTED_COLUMNS = {
         "id", "project_id", "from_plan_id", "to_plan_id", "from_limits_json",
         "to_limits_json", "action", "actor_user_id", "request_id", "created_at",
     },
+    "infrastructure_clusters": {
+        "id", "name", "master_ip", "master_internal_ip", "status",
+        "created_at", "updated_at",
+    },
+    "infrastructure_servers": {
+        "id", "name", "management_ip", "internal_ip", "role", "status",
+        "cpu", "ram", "ssh_user", "ssh_port", "ssh_key_path", "last_check",
+        "last_output", "ssh_status", "ansible_status", "sudo_status",
+        "preview", "cluster_id", "created_at", "updated_at",
+    },
 }
 
 

@@ -116,7 +116,7 @@ class SubscriptionPlanTests(unittest.TestCase):
             self.assertEqual(len(history), 1)
             self.assertEqual(history[0].action, "INITIAL_ASSIGNMENT")
 
-    def test_project_admin_requests_pro_and_duplicate_pending_is_blocked(self):
+    def test_owner_requests_pro_and_duplicate_pending_is_blocked(self):
         client = self.client_for("owner")
         created = self.request_plan(client)
         duplicate = self.request_plan(client)
@@ -130,6 +130,36 @@ class SubscriptionPlanTests(unittest.TestCase):
             self.assertEqual(len(items), 1)
             self.assertEqual(items[0].requested_plan.key, "pro")
             self.assertEqual(items[0].status, "Pending")
+
+    def test_service_rejects_member_mutations_even_without_route_guard(self):
+        from app.db import db
+        from app.models import Project, User
+        from app.modules.subscriptions.service import (
+            SubscriptionError,
+            assign_plan,
+            cancel_upgrade_request,
+            review_upgrade_request,
+            submit_upgrade_request,
+        )
+
+        with self.app.app_context():
+            project = db.session.get(Project, self.alpha_id)
+            member = User.query.filter_by(username="plan-member").one()
+            with self.assertRaises(SubscriptionError):
+                submit_upgrade_request(
+                    project, member, "pro", "Cần thêm tài nguyên hợp lệ."
+                )
+            with self.assertRaises(SubscriptionError):
+                assign_plan(project, member, "pro")
+
+            owner = User.query.filter_by(username="plan-owner").one()
+            item = submit_upgrade_request(
+                project, owner, "pro", "Cần thêm tài nguyên hợp lệ."
+            )
+            with self.assertRaises(SubscriptionError):
+                cancel_upgrade_request(item.id, member)
+            with self.assertRaises(SubscriptionError):
+                review_upgrade_request(item.id, member, "approve")
 
     def test_regular_member_cannot_request_and_outsider_cannot_view(self):
         member = self.client_for("member")
@@ -147,6 +177,80 @@ class SubscriptionPlanTests(unittest.TestCase):
         self.assertEqual(member_api.status_code, 200)
         self.assertEqual(member_api.get_json()["data"]["plan"]["key"], "basic")
         self.assertEqual(outsider_api.status_code, 404)
+
+    def test_owner_can_cancel_pending_request_and_submit_again(self):
+        owner = self.client_for("owner")
+        self.request_plan(owner)
+        from app.models import SubscriptionUpgradeRequest
+        with self.app.app_context():
+            request_id = SubscriptionUpgradeRequest.query.filter_by(
+                project_id=self.alpha_id
+            ).one().id
+
+        path = f"/projects/{self.alpha_id}/subscription"
+        cancelled = owner.post(
+            f"{path}/requests/{request_id}/cancel",
+            data={"csrf_token": self.csrf(owner, path)},
+        )
+        recreated = self.request_plan(owner)
+        self.assertEqual(cancelled.status_code, 302)
+        self.assertEqual(recreated.status_code, 302)
+
+        from app.modules.audit.service import load_audit_logs
+        with self.app.app_context():
+            items = SubscriptionUpgradeRequest.query.filter_by(
+                project_id=self.alpha_id
+            ).order_by(SubscriptionUpgradeRequest.id).all()
+            self.assertEqual([item.status for item in items], ["Cancelled", "Pending"])
+            self.assertIn("Owner đã rút", items[0].admin_note)
+        actions = [item["action"] for item in load_audit_logs(limit=None)]
+        self.assertIn("SUBSCRIPTION_REQUEST_CANCEL", actions)
+
+    def test_member_cannot_cancel_owner_request(self):
+        owner = self.client_for("owner")
+        self.request_plan(owner)
+        from app.models import SubscriptionUpgradeRequest
+        with self.app.app_context():
+            request_id = SubscriptionUpgradeRequest.query.filter_by(
+                project_id=self.alpha_id
+            ).one().id
+        member = self.client_for("member")
+        path = f"/projects/{self.alpha_id}/subscription"
+        response = member.post(
+            f"{path}/requests/{request_id}/cancel",
+            data={"csrf_token": self.csrf(member, path)},
+        )
+        self.assertEqual(response.status_code, 403)
+
+    def test_cancel_url_cannot_target_request_from_another_project(self):
+        outsider = self.client_for("outsider")
+        beta_path = f"/projects/{self.beta_id}/subscription"
+        created = outsider.post(beta_path, data={
+            "csrf_token": self.csrf(outsider, beta_path),
+            "plan": "pro",
+            "reason": "Cần tài nguyên cho project beta production.",
+        })
+        self.assertEqual(created.status_code, 302)
+
+        from app.models import SubscriptionUpgradeRequest
+        with self.app.app_context():
+            beta_request = SubscriptionUpgradeRequest.query.filter_by(
+                project_id=self.beta_id
+            ).one()
+            request_id = beta_request.id
+
+        owner = self.client_for("owner")
+        alpha_path = f"/projects/{self.alpha_id}/subscription"
+        response = owner.post(
+            f"{alpha_path}/requests/{request_id}/cancel",
+            data={"csrf_token": self.csrf(owner, alpha_path)},
+        )
+        self.assertEqual(response.status_code, 404)
+        with self.app.app_context():
+            self.assertEqual(
+                SubscriptionUpgradeRequest.query.filter_by(id=request_id).one().status,
+                "Pending",
+            )
 
     def test_admin_approves_request_and_records_history_and_audit(self):
         owner = self.client_for("owner")

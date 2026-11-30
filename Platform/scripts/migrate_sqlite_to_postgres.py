@@ -70,6 +70,10 @@ def _infer_source_revision(source_engine) -> str:
         {column["name"] for column in inspector.get_columns("projects")}
         if "projects" in tables else set()
     )
+    if {
+        "infrastructure_servers", "infrastructure_clusters"
+    }.issubset(tables):
+        return "0010_infrastructure_inventory"
     if (
         "projects" in tables
         and "kubernetes_namespace" in project_columns

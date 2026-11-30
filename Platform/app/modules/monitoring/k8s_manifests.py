@@ -91,6 +91,27 @@ PROMETHEUS_CONFIG_YAML = textwrap.dedent("""\
           - action: labelmap
             regex: __meta_kubernetes_node_label_(.+)
 
+      - job_name: 'node-exporter'
+        kubernetes_sd_configs:
+          - role: pod
+            namespaces:
+              names: ['monitoring']
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_label_app]
+            action: keep
+            regex: node-exporter
+          - source_labels: [__meta_kubernetes_pod_ip]
+            action: replace
+            target_label: __address__
+            replacement: $1:9100
+          - source_labels: [__meta_kubernetes_pod_node_name]
+            action: replace
+            target_label: instance
+
+      - job_name: 'kube-state-metrics'
+        static_configs:
+          - targets: ['kube-state-metrics.monitoring.svc.cluster.local:8080']
+
       - job_name: 'kubernetes-service-endpoints'
         kubernetes_sd_configs:
           - role: endpoints
@@ -145,33 +166,6 @@ PROMETHEUS_CONFIG_YAML = textwrap.dedent("""\
             action: replace
             target_label: kubernetes_pod_name
 
-      - job_name: 'node-exporter'
-        kubernetes_sd_configs:
-          - role: endpoints
-            namespaces:
-              names:
-                - monitoring
-        relabel_configs:
-          - source_labels: [__meta_kubernetes_service_name]
-            action: keep
-            regex: node-exporter
-          - source_labels: [__meta_kubernetes_endpoint_port_name]
-            action: keep
-            regex: metrics
-
-      - job_name: 'kube-state-metrics'
-        kubernetes_sd_configs:
-          - role: endpoints
-            namespaces:
-              names:
-                - monitoring
-        relabel_configs:
-          - source_labels: [__meta_kubernetes_service_name]
-            action: keep
-            regex: kube-state-metrics
-          - source_labels: [__meta_kubernetes_endpoint_port_name]
-            action: keep
-            regex: http
 """)
 
 
@@ -800,8 +794,13 @@ def grafana_config_maps() -> str:
     return yaml.dump(cm, default_flow_style=False)
 
 
-def grafana_deployment(storage_size: str = "5Gi") -> str:
+def grafana_deployment(storage_size: str = "5Gi", admin_password: str | None = None) -> str:
     """Generate Grafana Deployment + PVC + Service YAML (one document)."""
+    if admin_password is None:
+        from app.modules.clusters.service import _grafana_admin_password
+
+        admin_password = _grafana_admin_password()
+
     manifests: list[dict[str, Any]] = []
 
     # PVC
@@ -816,6 +815,17 @@ def grafana_deployment(storage_size: str = "5Gi") -> str:
             "accessModes": ["ReadWriteOnce"],
             "resources": {"requests": {"storage": storage_size}},
         },
+    })
+
+    manifests.append({
+        "apiVersion": "v1",
+        "kind": "Secret",
+        "metadata": {
+            "name": "grafana-admin",
+            "namespace": MONITORING_NAMESPACE,
+        },
+        "type": "Opaque",
+        "stringData": {"admin-password": admin_password},
     })
 
     # Datasource ConfigMap
@@ -881,9 +891,16 @@ def grafana_deployment(storage_size: str = "5Gi") -> str:
                             "ports": [{"containerPort": 3000}],
                             "env": [
                                 {"name": "GF_SECURITY_ADMIN_USER", "value": "admin"},
-                                {"name": "GF_SECURITY_ADMIN_PASSWORD", "value": "admin"},
-                                {"name": "GF_AUTH_ANONYMOUS_ENABLED", "value": "true"},
-                                {"name": "GF_AUTH_ANONYMOUS_ORG_ROLE", "value": "Viewer"},
+                                {
+                                    "name": "GF_SECURITY_ADMIN_PASSWORD",
+                                    "valueFrom": {
+                                        "secretKeyRef": {
+                                            "name": "grafana-admin",
+                                            "key": "admin-password",
+                                        }
+                                    },
+                                },
+                                {"name": "GF_AUTH_ANONYMOUS_ENABLED", "value": "false"},
                                 {"name": "GF_SECURITY_ALLOW_EMBEDDING", "value": "true"},
                                 {"name": "GF_SERVER_ROOT_URL", "value": "/grafana"},
                                 {"name": "GF_SERVER_SERVE_FROM_SUB_PATH", "value": "true"},

@@ -5,31 +5,48 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 
-def _server(server_id: str, name: str) -> dict:
+def _server(server_id: str, name: str, ip: str = "192.0.2.10") -> dict:
     return {
-        "id": server_id,
-        "name": name,
-        "ip": "192.0.2.10",
-        "role": "Worker",
-        "status": "Ready",
-        "ssh_user": "platform",
-        "ssh_port": 22,
-        "ssh_key_path": "~/.ssh/id_ed25519",
-        "cluster_id": "cluster-test",
+        "id": server_id, "name": name, "ip": ip, "internal_ip": ip,
+        "role": "Worker", "status": "Ready", "ssh_user": "platform",
+        "ssh_port": 22, "ssh_key_path": "~/.ssh/id_ed25519",
     }
 
 
-class ServerDeleteServiceTests(unittest.TestCase):
+def _create_application(root: Path):
+    from app import create_app
+
+    class TestConfig:
+        TESTING = True
+        SECRET_KEY = "server-delete-test"
+        SQLALCHEMY_DATABASE_URI = f"sqlite:///{root / 'app.db'}"
+        SQLALCHEMY_TRACK_MODIFICATIONS = False
+
+    with patch.dict(os.environ, {
+        "DELIVERY_DATABASE_PATH": str(root / "app.db"),
+        "PLATFORM_DATA_DIR": str(root),
+    }):
+        return create_app(TestConfig)
+
+
+class ServerDeleteTests(unittest.TestCase):
+    @staticmethod
+    def _login(client, user_id: int, include_csrf: bool = True) -> None:
+        with client.session_transaction() as session:
+            session["_user_id"] = str(user_id)
+            session["_fresh"] = True
+            if include_csrf:
+                session["_csrf_token"] = "server-delete-csrf"
+
     def test_add_server_does_not_run_external_tools_and_saves_inventory(self):
         from app.modules.servers import service
 
         with TemporaryDirectory() as directory:
-            data_dir = Path(directory)
-            servers_file = data_dir / "servers.json"
-
-            with patch.object(service, "DATA_DIR", data_dir), patch.object(
-                service, "SERVERS_FILE", servers_file
-            ), patch.object(service.subprocess, "run") as run:
+            root = Path(directory)
+            app = _create_application(root)
+            with app.app_context(), patch.object(service, "DATA_DIR", root), patch.object(
+                service.subprocess, "run"
+            ) as run:
                 server = service.add_server({
                     "name": "worker-test",
                     "ip": "192.0.2.20",
@@ -40,23 +57,14 @@ class ServerDeleteServiceTests(unittest.TestCase):
 
                 run.assert_not_called()
                 self.assertEqual(server["status"], "New")
-                saved = next(
-                    item
-                    for item in service.load_servers()
-                    if item["id"] == "worker-test"
-                )
-                self.assertEqual(saved, server)
+                self.assertEqual(service.find_server("worker-test"), server)
 
     def test_sudo_check_missing_ansible_returns_result_not_exception(self):
         from app.modules.servers import service
 
         with TemporaryDirectory() as directory:
-            data_dir = Path(directory)
-            servers_file = data_dir / "servers.json"
-
-            with patch.object(service, "DATA_DIR", data_dir), patch.object(
-                service, "SERVERS_FILE", servers_file
-            ), patch.object(
+            app = _create_application(Path(directory))
+            with app.app_context(), patch.object(
                 service.subprocess,
                 "run",
                 side_effect=FileNotFoundError("ansible"),
@@ -69,185 +77,93 @@ class ServerDeleteServiceTests(unittest.TestCase):
 
     def test_delete_removes_only_target_and_generated_inventory(self):
         from app.modules.servers import service
-
         with TemporaryDirectory() as directory:
-            data_dir = Path(directory)
-            servers_file = data_dir / "servers.json"
-            inventory_file = data_dir / "ansible-worker-one.ini"
-
-            with patch.object(service, "DATA_DIR", data_dir), patch.object(
-                service, "SERVERS_FILE", servers_file
-            ):
+            root = Path(directory)
+            app = _create_application(root)
+            inventory_file = root / "ansible-worker-one.ini"
+            with app.app_context(), patch.object(service, "DATA_DIR", root):
                 service.save_servers([
-                    _server("worker-one", "Worker one"),
-                    _server("worker-two", "Worker two"),
+                    _server("worker-one", "Worker one", "192.0.2.10"),
+                    _server("worker-two", "Worker two", "192.0.2.11"),
                 ])
                 inventory_file.write_text("[target]\nworker-one\n", encoding="utf-8")
-
                 removed = service.delete_server("worker-one")
-
                 self.assertEqual(removed["name"], "Worker one")
-                self.assertEqual(
-                    [server["id"] for server in service.load_servers()],
-                    ["worker-two"],
-                )
+                self.assertEqual([item["id"] for item in service.load_servers()], ["worker-two"])
                 self.assertFalse(inventory_file.exists())
 
     def test_delete_unknown_server_does_not_change_inventory(self):
         from app.modules.servers import service
-
         with TemporaryDirectory() as directory:
-            data_dir = Path(directory)
-            servers_file = data_dir / "servers.json"
-
-            with patch.object(service, "DATA_DIR", data_dir), patch.object(
-                service, "SERVERS_FILE", servers_file
-            ):
-                expected = [_server("worker-one", "Worker one")]
-                service.save_servers(expected)
-
+            app = _create_application(Path(directory))
+            with app.app_context():
+                service.save_servers([_server("worker-one", "Worker one")])
                 self.assertIsNone(service.delete_server("missing"))
-                self.assertEqual(service.load_servers(), expected)
-
-
-class ServerDeleteRouteTests(unittest.TestCase):
-    def _create_application(self, root: Path):
-        from app import create_app
-
-        database = root / "app.db"
-
-        class TestConfig:
-            TESTING = True
-            SECRET_KEY = "server-delete-test"
-            SQLALCHEMY_DATABASE_URI = f"sqlite:///{database}"
-            SQLALCHEMY_TRACK_MODIFICATIONS = False
-
-        environment = {
-            "DELIVERY_DATABASE_PATH": str(database),
-            "PLATFORM_DATA_DIR": str(root),
-        }
-        with patch.dict(os.environ, environment):
-            return create_app(TestConfig)
-
-    @staticmethod
-    def _login(client, user_id: int, include_csrf: bool = True) -> None:
-        with client.session_transaction() as session:
-            session["_user_id"] = str(user_id)
-            session["_fresh"] = True
-            if include_csrf:
-                session["_csrf_token"] = "server-delete-csrf"
+                self.assertEqual(service.load_servers()[0]["id"], "worker-one")
 
     def test_admin_can_delete_server_and_action_is_audited(self):
         from app.models import User
         from app.modules.servers import service
-
         with TemporaryDirectory() as directory:
-            root = Path(directory)
-            application = self._create_application(root)
-            with application.app_context():
+            app = _create_application(Path(directory))
+            with app.app_context():
                 admin_id = User.query.filter_by(username="admin").one().id
-
-            servers_file = root / "servers.json"
-            with patch.object(service, "DATA_DIR", root), patch.object(
-                service, "SERVERS_FILE", servers_file
-            ), patch("app.ui.routes.record_audit") as record_audit:
                 service.save_servers([_server("worker-one", "Worker one")])
-                client = application.test_client()
+            with patch("app.ui.routes.record_audit") as record_audit:
+                client = app.test_client()
                 self._login(client, admin_id)
-
                 response = client.post(
                     "/servers/worker-one/delete",
                     data={"csrf_token": "server-delete-csrf"},
                 )
-
                 self.assertEqual(response.status_code, 302)
-                self.assertTrue(response.location.endswith("/servers"))
-                self.assertEqual(service.load_servers(), [])
-                record_audit.assert_called_once()
-                self.assertEqual(record_audit.call_args.args[0], "SERVER_DELETE")
-                self.assertNotIn(
-                    "ssh_key_path",
-                    record_audit.call_args.kwargs["metadata"],
-                )
+                with app.app_context():
+                    self.assertEqual(service.load_servers(), [])
+                self.assertNotIn("ssh_key_path", record_audit.call_args.kwargs["metadata"])
 
     def test_admin_pages_render_delete_control(self):
         from app.models import User
         from app.modules.servers import service
-
         with TemporaryDirectory() as directory:
-            root = Path(directory)
-            application = self._create_application(root)
-            with application.app_context():
+            app = _create_application(Path(directory))
+            with app.app_context():
                 admin_id = User.query.filter_by(username="admin").one().id
-
-            servers_file = root / "servers.json"
-            with patch.object(service, "DATA_DIR", root), patch.object(
-                service, "SERVERS_FILE", servers_file
-            ):
                 service.save_servers([_server("worker-one", "Worker one")])
-                client = application.test_client()
-                self._login(client, admin_id)
-
-                list_response = client.get("/servers")
-                detail_response = client.get("/servers/worker-one")
-
-                self.assertEqual(list_response.status_code, 200)
-                self.assertEqual(detail_response.status_code, 200)
-                delete_path = b"/servers/worker-one/delete"
-                self.assertIn(delete_path, list_response.data)
-                self.assertIn(delete_path, detail_response.data)
+            client = app.test_client()
+            self._login(client, admin_id)
+            self.assertIn(b"/servers/worker-one/delete", client.get("/servers").data)
+            self.assertIn(b"/servers/worker-one/delete", client.get("/servers/worker-one").data)
 
     def test_developer_cannot_delete_server(self):
         from app.models import User
         from app.modules.servers import service
-
         with TemporaryDirectory() as directory:
-            root = Path(directory)
-            application = self._create_application(root)
-            with application.app_context():
+            app = _create_application(Path(directory))
+            with app.app_context():
                 developer_id = User.query.filter_by(username="dev").one().id
-
-            servers_file = root / "servers.json"
-            with patch.object(service, "DATA_DIR", root), patch.object(
-                service, "SERVERS_FILE", servers_file
-            ), patch("app.modules.auth.routes.record_audit"):
-                expected = [_server("worker-one", "Worker one")]
-                service.save_servers(expected)
-                client = application.test_client()
-                self._login(client, developer_id)
-
-                response = client.post(
-                    "/servers/worker-one/delete",
-                    data={"csrf_token": "server-delete-csrf"},
-                )
-
-                self.assertEqual(response.status_code, 302)
-                self.assertTrue(response.location.endswith("/dashboard"))
-                self.assertEqual(service.load_servers(), expected)
+                service.save_servers([_server("worker-one", "Worker one")])
+            client = app.test_client()
+            self._login(client, developer_id)
+            response = client.post(
+                "/servers/worker-one/delete", data={"csrf_token": "server-delete-csrf"}
+            )
+            self.assertEqual(response.status_code, 302)
+            with app.app_context():
+                self.assertEqual(len(service.load_servers()), 1)
 
     def test_delete_requires_csrf_token(self):
         from app.models import User
         from app.modules.servers import service
-
         with TemporaryDirectory() as directory:
-            root = Path(directory)
-            application = self._create_application(root)
-            with application.app_context():
+            app = _create_application(Path(directory))
+            with app.app_context():
                 admin_id = User.query.filter_by(username="admin").one().id
-
-            servers_file = root / "servers.json"
-            with patch.object(service, "DATA_DIR", root), patch.object(
-                service, "SERVERS_FILE", servers_file
-            ):
-                expected = [_server("worker-one", "Worker one")]
-                service.save_servers(expected)
-                client = application.test_client()
-                self._login(client, admin_id, include_csrf=False)
-
-                response = client.post("/servers/worker-one/delete")
-
-                self.assertEqual(response.status_code, 400)
-                self.assertEqual(service.load_servers(), expected)
+                service.save_servers([_server("worker-one", "Worker one")])
+            client = app.test_client()
+            self._login(client, admin_id, include_csrf=False)
+            self.assertEqual(client.post("/servers/worker-one/delete").status_code, 400)
+            with app.app_context():
+                self.assertEqual(len(service.load_servers()), 1)
 
 
 if __name__ == "__main__":

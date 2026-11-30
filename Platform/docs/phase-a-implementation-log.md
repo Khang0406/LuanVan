@@ -1,5 +1,117 @@
 # Phase A — Nhật ký triển khai (Implementation Log)
 
+## PostgreSQL Infrastructure Inventory + K3s GCP (2026-12-01)
+
+- Revision `0010_infrastructure_inventory` tạo hai bảng
+  `infrastructure_servers` và `infrastructure_clusters`; Server/Cluster
+  Inventory, API và monitoring không còn đọc JSON làm runtime source.
+- Import idempotent giữ đủ ba VM và toàn bộ trạng thái SSH/Ansible/sudo. Backup
+  trước migration: `instance/platform-pre-infra-20261201.dump`.
+- PostgreSQL runtime đã upgrade/check thành công qua revision `0010`; revision
+  `0011` loại bỏ index Management IP trùng unique constraint. Database có 3
+  server và cluster `cluster-261201051146` liên kết một Master/hai Worker.
+- Tách Management/External IP cho SSH khỏi Internal IP cho K3s; inventory,
+  playbook, TLS SAN và kubeconfig sử dụng đúng từng địa chỉ.
+- Nâng K3s/Kubectl lên minor 1.34 tương thích. Token mẫu hard-code được thay bằng
+  secret ngẫu nhiên permission `0600`; Dry-run và log chỉ hiện `<redacted>`.
+- Cài thật bằng Ansible thành công: ba node `Ready`, không unreachable/failed;
+  CoreDNS, metrics-server, Traefik và toàn bộ monitoring pod đều hoạt động.
+- Loại bỏ mật khẩu Grafana hard-code: Control Plane sinh/lưu secret permission
+  `0600`, che secret trong dry-run, tắt anonymous access và đã rotate mật khẩu
+  trên cụm đang chạy. Prometheus/Grafana NodePort đều smoke-test HTTP 200.
+- Sửa lỗi Grafana frontend qua Platform proxy: đồng bộ root URL/subpath
+  `/grafana` ở Ansible và Web installer; Web installer dùng Kubernetes Secret,
+  provision dashboard `cluster-overview`. HTML và JS asset đều HTTP 200.
+- Sửa proxy làm mất phiên Grafana: redirect 30x và `Set-Cookie` giờ được trả về
+  trình duyệt. Regression test bao phủ redirect absolute/relative và session
+  cookie; API dashboard không còn bị mất cookie sau thao tác login.
+- Hoàn thiện nguồn dữ liệu dashboard: Prometheus scrape trực tiếp node-exporter,
+  kube-state-metrics và cAdvisor. Tất cả target đều `up`; các truy vấn CPU,
+  pod inventory và allocatable resource đã trả dữ liệu thật từ cụm GCP.
+- Pin datasource `Prometheus` cho mọi panel/target và tăng dashboard version để
+  Grafana thay revision cũ trong database. Xác minh 38 datasource reference và
+  datasource API trả dữ liệu end-to-end.
+- Migration/server/cluster trọng tâm: **15/15 OK**. Full regression:
+  **233/233 OK**; 7 PostgreSQL integration test được skip đúng thiết kế khi
+  không truyền database `_test`.
+- Tài liệu chi tiết: `docs/postgresql-infrastructure-inventory.md`.
+
+## GCP Server Inventory và K3s dual-IP (2026-12-01)
+
+- Tách `ip` dùng cho SSH/Ansible (External IP) và `internal_ip` dùng cho traffic
+  K3s trong VPC; record cũ không có `internal_ip` tiếp tục fallback về `ip`.
+- Form, danh sách, trang chi tiết và wizard cluster hiển thị rõ External/Internal
+  IP để tránh nhập private IP vào kết nối SSH từ máy local.
+- Inventory sinh `ansible_host=<external>` và `k3s_node_ip=<internal>`;
+  `k3s_server_url` dùng Internal IP của master.
+- Playbook dùng Internal IP cho `--node-ip`, `--advertise-address`, agent join và
+  kiểm tra API; External IP master chỉ được thêm làm TLS SAN để kubeconfig trên
+  máy quản trị có thể xác thực.
+- Bổ sung 3 test dual-IP; regression liên quan server/inventory đạt **9/9 OK**;
+  `ansible-playbook --syntax-check` đạt.
+- Nghiệm thu thật ba VM GCP: SSH **3/3 OK**, Ansible ping **3/3 pong**, sudo
+  NOPASSWD **3/3 Ready**. Dry-run sinh đúng master `10.148.0.2` và workers
+  `10.148.0.3`, `10.148.0.4`; chưa chạy playbook cài K3s.
+
+## Hoàn thiện phân quyền nâng cấp quota (2026-11-30)
+
+### Hotfix PostgreSQL row lock (2026-12-01)
+
+- Sửa lỗi HTTP 500 khi Owner rút request hoặc Platform Admin duyệt request trên
+  PostgreSQL: relationship `requested_plan`/`plan` được eager-load bằng
+  `LEFT JOIN`, trong khi `FOR UPDATE` không chỉ rõ target khiến PostgreSQL cố
+  khóa nullable side và trả `FeatureNotSupported`.
+- Giới hạn lock bằng `FOR UPDATE OF` đúng bảng mutable:
+  `subscription_upgrade_requests` cho cancel/review/cancel-pending và
+  `project_subscriptions` cho cập nhật gói.
+- Xác minh trực tiếp trên PostgreSQL runtime bằng transaction rollback: cả
+  `Pending → Cancelled` và `Pending → Approved` đều flush thành công; request và
+  plan thật vẫn giữ nguyên sau rollback.
+- Không cần migration database và không thay đổi dữ liệu request hiện tại.
+
+### Luồng quyền sau khi đơn giản hóa role
+
+- Owner của project được xem quota, gửi yêu cầu Pro/Custom và rút yêu cầu còn
+  `Pending`.
+- Developer/Viewer được xem quota và lịch sử nhưng không thể gửi hoặc rút yêu
+  cầu; user ngoài project tiếp tục nhận 404 để không lộ tenant.
+- Chỉ Platform Admin được approve/reject hoặc gán Basic/Pro/Custom trực tiếp.
+- Kiểm tra quyền được đặt ở cả route lẫn subscription service. Vì vậy code gọi
+  service trực tiếp cũng không thể bỏ qua RBAC của giao diện Web.
+
+### Hoàn thiện lifecycle yêu cầu
+
+- Một project chỉ có một request `Pending`; project row lock giữ nguyên để
+  chống hai request đồng thời trên PostgreSQL.
+- Bổ sung nút **Rút yêu cầu** cho Owner. Request chuyển sang `Cancelled`, lưu
+  người thực hiện, thời điểm và ghi chú thay vì bị xóa; Owner có thể gửi request
+  mới ngay sau đó.
+- Route hủy kiểm tra request thật sự thuộc project trong URL trước khi thay đổi,
+  ngăn thao tác chéo project.
+- Audit mới `SUBSCRIPTION_REQUEST_CANCEL`; các audit create/review/direct assign
+  và history snapshot cũ/mới tiếp tục được giữ nguyên.
+- Sau approve/direct assignment, project vẫn được đánh dấu chờ đồng bộ và tự
+  đồng bộ `ResourceQuota`/`LimitRange` nếu Kubernetes quota sync được bật.
+
+### File thay đổi
+
+- `app/modules/subscriptions/service.py`: authorization phòng thủ hai lớp và
+  nghiệp vụ rút request.
+- `app/modules/projects/routes.py`: endpoint hủy có tenant isolation và audit.
+- `app/templates/projects/subscription.html`: trạng thái Pending và nút rút yêu
+  cầu chỉ dành cho Owner.
+- `tests/test_phase_a51_subscriptions.py`: kiểm thử gọi service trái quyền,
+  Owner cancel/resubmit và member bị từ chối.
+- `docs/phase-a51-subscription-plans.md`: cập nhật workflow Owner/Platform Admin.
+
+### Kiểm thử
+
+- Regression A.5.1–A.5.4: **35/35 OK**.
+- Full regression: **230/230 OK**; 7 test PostgreSQL integration được skip đúng
+  thiết kế khi chưa truyền database an toàn có hậu tố `_test`.
+- Không cần migration database; dùng lại trạng thái `Cancelled` và các trường
+  reviewer đã có trong schema.
+
 ## Đơn giản hóa Owner và role thành viên (2026-11-30)
 
 - Giữ Platform Admin là global role; mỗi project có đúng một Owner theo

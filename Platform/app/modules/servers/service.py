@@ -1,71 +1,103 @@
 import subprocess
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from sqlalchemy import or_
 
 from app.security import temporary_ansible_extra_vars
 
 from app.config import BASE_DIR
+from app.db import db
+from app.models import InfrastructureServer
 
-from app.json_store import is_list_of_dicts, read_json, update_json, write_json
 DATA_DIR = BASE_DIR / "app" / "data"
-SERVERS_FILE = DATA_DIR / "servers.json"
 
 
-DEFAULT_SERVERS = [
-    {
-        "id": "b2204938",
-        "name": "b2204938-virtualbox",
-        "ip": "192.168.56.11",
-        "role": "Master",
-        "status": "Ready",
-        "cpu": "-",
-        "ram": "-",
-        "ssh_user": "b2204938",
-        "ssh_port": 22,
-        "ssh_key_path": "~/.ssh/id_ed25519",
-        "last_check": "",
-        "last_output": "",
-        "ssh_status": "",
-        "ansible_status": "",
-        "sudo_status": "",
-        "preview": "",
-    },
-    {
-        "id": "khang",
-        "name": "khang-virtualbox",
-        "ip": "192.168.56.12",
-        "role": "Worker",
-        "status": "Ready",
-        "cpu": "-",
-        "ram": "-",
-        "ssh_user": "khang",
-        "ssh_port": 22,
-        "ssh_key_path": "~/.ssh/id_ed25519",
-        "last_check": "",
-        "last_output": "",
-        "ssh_status": "",
-        "ansible_status": "",
-        "sudo_status": "",
-        "preview": "",
-    },
-]
+def _format_timestamp(value: datetime | None) -> str:
+    return value.strftime("%Y-%m-%d %H:%M:%S") if value else ""
 
 
-def _ensure_data_file() -> None:
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    if not SERVERS_FILE.exists():
-        save_servers(DEFAULT_SERVERS)
+def _parse_timestamp(value: Any) -> datetime | None:
+    if isinstance(value, datetime):
+        return value
+    clean = str(value or "").strip()
+    if not clean:
+        return None
+    try:
+        return datetime.fromisoformat(clean.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def _server_dict(server: InfrastructureServer) -> dict[str, Any]:
+    return {
+        "id": server.id,
+        "name": server.name,
+        "ip": server.management_ip,
+        "internal_ip": server.internal_ip,
+        "role": server.role,
+        "status": server.status,
+        "cpu": server.cpu,
+        "ram": server.ram,
+        "ssh_user": server.ssh_user,
+        "ssh_port": server.ssh_port,
+        "ssh_key_path": server.ssh_key_path,
+        "last_check": _format_timestamp(server.last_check),
+        "last_output": server.last_output,
+        "ssh_status": server.ssh_status,
+        "ansible_status": server.ansible_status,
+        "sudo_status": server.sudo_status,
+        "preview": server.preview,
+        "cluster_id": server.cluster_id,
+    }
 
 
 def load_servers() -> list[dict[str, Any]]:
-    return read_json(SERVERS_FILE, DEFAULT_SERVERS, is_list_of_dicts)
+    return [
+        _server_dict(server)
+        for server in InfrastructureServer.query.order_by(
+            InfrastructureServer.name, InfrastructureServer.id
+        ).all()
+    ]
+
+
+def _apply_server_values(server: InfrastructureServer, values: dict[str, Any]) -> None:
+    server.name = str(values.get("name", server.name or "")).strip()
+    server.management_ip = str(values.get("ip", server.management_ip or "")).strip()
+    server.internal_ip = str(
+        values.get("internal_ip", server.internal_ip or server.management_ip)
+    ).strip() or server.management_ip
+    server.role = str(values.get("role", server.role or "Worker")).strip()
+    server.status = str(values.get("status", server.status or "New")).strip()
+    server.cpu = str(values.get("cpu", server.cpu or "-"))
+    server.ram = str(values.get("ram", server.ram or "-"))
+    server.ssh_user = str(values.get("ssh_user", server.ssh_user or "")).strip()
+    server.ssh_port = int(values.get("ssh_port", server.ssh_port or 22))
+    server.ssh_key_path = str(values.get("ssh_key_path", server.ssh_key_path or ""))
+    server.last_check = _parse_timestamp(values.get("last_check", server.last_check))
+    server.last_output = str(values.get("last_output", server.last_output or ""))
+    server.ssh_status = str(values.get("ssh_status", server.ssh_status or ""))
+    server.ansible_status = str(values.get("ansible_status", server.ansible_status or ""))
+    server.sudo_status = str(values.get("sudo_status", server.sudo_status or ""))
+    server.preview = str(values.get("preview", server.preview or ""))
+    if "cluster_id" in values:
+        server.cluster_id = values.get("cluster_id") or None
 
 
 def save_servers(servers: list[dict[str, Any]]) -> None:
-    if not is_list_of_dicts(servers):
+    """Compatibility upsert used by the one-time JSON import and tests."""
+    if not isinstance(servers, list) or not all(isinstance(item, dict) for item in servers):
         raise ValueError("servers must be a list of objects")
-    write_json(SERVERS_FILE, servers)
+    for values in servers:
+        server_id = str(values.get("id", "")).strip()
+        if not server_id:
+            raise ValueError("Server ID không được để trống.")
+        server = db.session.get(InfrastructureServer, server_id)
+        if server is None:
+            server = InfrastructureServer(id=server_id, name="", management_ip="", internal_ip="", ssh_user="")
+            db.session.add(server)
+        _apply_server_values(server, values)
+    db.session.commit()
 
 
 def make_server_id(name: str, ip: str) -> str:
@@ -75,10 +107,9 @@ def make_server_id(name: str, ip: str) -> str:
 
 
 def add_server(form: dict[str, Any]) -> dict[str, Any]:
-    servers = load_servers()
-
     name = form.get("name", "").strip()
     ip = form.get("ip", "").strip()
+    internal_ip = form.get("internal_ip", "").strip() or ip
     ssh_user = form.get("ssh_user", "").strip()
     role = form.get("role", "Worker").strip()
     try:
@@ -89,64 +120,54 @@ def add_server(form: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("SSH port phải nằm trong khoảng 1-65535.")
     ssh_key_path = form.get("ssh_key_path", "~/.ssh/id_ed25519").strip()
 
-    server = {
-        "id": make_server_id(name, ip),
-        "name": name,
-        "ip": ip,
-        "role": role,
-        "status": "New",
-        "cpu": "-",
-        "ram": "-",
-        "ssh_user": ssh_user,
-        "ssh_port": ssh_port,
-        "ssh_key_path": ssh_key_path,
-        "last_check": "",
-        "last_output": "",
-        "ssh_status": "",
-        "ansible_status": "",
-        "sudo_status": "",
-        "preview": "",
-    }
+    if not name or not ip or not ssh_user:
+        raise ValueError("Tên máy, IP SSH và SSH user không được để trống.")
+    if ssh_port < 1 or ssh_port > 65535:
+        raise ValueError("SSH port phải nằm trong khoảng 1..65535.")
+    server_id = make_server_id(name, ip)
+    matches = InfrastructureServer.query.filter(
+        or_(
+            InfrastructureServer.id == server_id,
+            InfrastructureServer.management_ip == ip,
+        )
+    ).all()
+    if len(matches) > 1:
+        raise ValueError("Tên máy và IP SSH đang thuộc hai server khác nhau.")
+    model = matches[0] if matches else InfrastructureServer(
+        id=server_id, name=name, management_ip=ip, internal_ip=internal_ip,
+        ssh_user=ssh_user,
+    )
+    if not matches:
+        db.session.add(model)
+    _apply_server_values(model, {
+        "name": name, "ip": ip, "internal_ip": internal_ip, "role": role,
+        "status": "New", "cpu": "-", "ram": "-", "ssh_user": ssh_user,
+        "ssh_port": ssh_port, "ssh_key_path": ssh_key_path, "last_check": "",
+        "last_output": "", "ssh_status": "", "ansible_status": "",
+        "sudo_status": "", "preview": "",
+    })
+    db.session.commit()
 
-    servers = [item for item in servers if item["id"] != server["id"] and item["ip"] != ip]
-    servers.append(server)
-    save_servers(servers)
-
-    return server
+    return find_server(model.id) or _server_dict(model)
 
 
 def find_server(server_id: str) -> dict[str, Any] | None:
-    return next((server for server in load_servers() if server["id"] == server_id), None)
+    server = db.session.get(InfrastructureServer, server_id)
+    return _server_dict(server) if server else None
 
 
 def delete_server(server_id: str) -> dict[str, Any] | None:
     """Remove one server from Platform inventory without touching the host.
 
-    The JSON update is performed under the store lock so concurrent inventory
-    changes cannot accidentally re-introduce a deleted record. Any generated
-    per-server Ansible inventory is local derived data and can be regenerated.
+    The database delete is transactional. Any generated per-server Ansible
+    inventory is local derived data and can be regenerated.
     """
-    removed: dict[str, Any] | None = None
-
-    def remove_matching_server(
-        servers: list[dict[str, Any]],
-    ) -> list[dict[str, Any]] | None:
-        nonlocal removed
-        for index, server in enumerate(servers):
-            if server.get("id") == server_id:
-                removed = dict(server)
-                del servers[index]
-                return servers
+    model = db.session.get(InfrastructureServer, server_id)
+    if model is None:
         return None
-
-    update_json(
-        SERVERS_FILE,
-        DEFAULT_SERVERS,
-        remove_matching_server,
-        is_list_of_dicts,
-    )
-    if removed is None:
-        return None
+    removed = _server_dict(model)
+    db.session.delete(model)
+    db.session.commit()
 
     # Server IDs created by this service are filename-safe. Do not attempt
     # cleanup for imported/legacy IDs that do not satisfy that invariant.
@@ -163,12 +184,12 @@ def delete_server(server_id: str) -> dict[str, Any] | None:
 
 
 def update_server(updated_server: dict[str, Any]) -> None:
-    servers = load_servers()
-    for index, server in enumerate(servers):
-        if server["id"] == updated_server["id"]:
-            servers[index] = updated_server
-            break
-    save_servers(servers)
+    model = db.session.get(InfrastructureServer, updated_server["id"])
+    if model is None:
+        raise ValueError("Không tìm thấy server để cập nhật.")
+    _apply_server_values(model, updated_server)
+    model.updated_at = datetime.now(timezone.utc)
+    db.session.commit()
 
 
 def _ssh_key_args(server: dict[str, Any]) -> list[str]:
