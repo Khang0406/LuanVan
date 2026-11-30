@@ -41,6 +41,22 @@ dùng password development trong production. Production yêu cầu
 
 ## Kiểm tra
 
+Để kiểm tra web app trên máy local, chạy từ thư mục `Platform` sau khi đã tạo
+`.venv` và cài dependencies theo mục “Chạy local”:
+
+```bash
+source .venv/bin/activate
+docker compose up -d --wait &&
+python scripts/manage_database.py upgrade &&
+python run.py
+```
+
+`--wait` đợi PostgreSQL và Redis sẵn sàng. `&&` chỉ chạy bước tiếp theo khi
+bước trước thành công. Mở địa chỉ Flask in ra trong terminal (mặc định là
+`http://127.0.0.1:8000`).
+
+Chạy bộ kiểm thử và các lệnh kiểm tra mã nguồn:
+
 ```bash
 python -m unittest discover -s tests -v
 python -m compileall -q app tests scripts
