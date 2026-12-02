@@ -17,9 +17,9 @@
         <thead>
           <tr><th>Time</th><th>User</th><th>Action</th><th>Target</th><th>Result</th><th>Message</th><th>IP</th></tr>
         </thead>
-        <tbody>
+        <tbody data-log-pager data-page-size="20">
           {% for log in logs %}
-          <tr>
+          <tr data-log-entry{% if loop.index > 20 %} hidden{% endif %}>
             <td class="small text-muted">{{ log.time or log.created_at }}</td>
             <td><strong>{{ log.user }}</strong><div class="small text-muted">{{ log.role }}</div></td>
             <td><code>{{ log.action }}</code></td>

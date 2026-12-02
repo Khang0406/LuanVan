@@ -435,12 +435,24 @@ a {
 
 pre.log-panel {
   min-height: 360px;
+  max-height: 55vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   padding: 18px;
   color: #d1fae5;
   background: #0f172a;
   border: 1px solid #1e293b;
   border-radius: 18px;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+.log-pagination {
+  min-height: 32px;
+}
+
+[data-log-entry][hidden] {
+  display: none !important;
 }
 
 @media (max-width: 991.98px) {

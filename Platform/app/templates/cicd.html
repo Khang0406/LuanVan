@@ -59,9 +59,9 @@
   <h4>Pipeline runs</h4>
   <div class="table-responsive"><table class="table align-middle">
     <thead><tr><th>Run</th><th>Application</th><th>Trigger</th><th>Commit</th><th>Status</th><th>Time</th></tr></thead>
-    <tbody>
+    <tbody data-log-pager data-page-size="20">
     {% for run in runs %}
-      <tr>
+      <tr data-log-entry{% if loop.index > 20 %} hidden{% endif %}>
         <td><code>{{ run.id }}</code></td>
         <td><a href="{{ url_for('ui.application_pipeline_history', application_id=run.application_id) }}">{{ run.application_name }}</a></td>
         <td>{{ run.trigger_type or 'Manual' }}</td>
@@ -77,6 +77,6 @@
 <div class="card soft-card"><div class="card-body p-4">
   <h4>Recent stage events</h4>
   <table class="table"><thead><tr><th>Time</th><th>Application</th><th>Event</th><th>Status</th></tr></thead>
-  <tbody>{% for e in events %}<tr><td>{{ e.time }}</td><td>{{ e.actor }}</td><td>{{ e.event }}</td><td>{{ e.status }}</td></tr>{% endfor %}</tbody></table>
+  <tbody data-log-pager data-page-size="20">{% for e in events %}<tr data-log-entry{% if loop.index > 20 %} hidden{% endif %}><td>{{ e.time }}</td><td>{{ e.actor }}</td><td>{{ e.event }}</td><td>{{ e.status }}</td></tr>{% endfor %}</tbody></table>
 </div></div>
 {% endblock %}

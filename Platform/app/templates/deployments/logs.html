@@ -44,12 +44,15 @@
       </select>
     </div>
     <div class="col-md-1">
-      <label class="form-label">Tail</label>
-      <input class="form-control" name="tail" type="number" min="1" max="2000" value="{{ selected_tail }}">
+      <label class="form-label">Số dòng lấy</label>
+      <input class="form-control" name="tail" type="number" min="20" max="2000" value="{{ selected_tail }}">
     </div>
     <div class="col-md-1"><button class="btn btn-primary w-100" type="submit">Xem</button></div>
   </div>
 </form>
 <p class="small text-muted">Giá trị secret được masking trước khi ghi Job/Audit hoặc hiển thị.</p>
-<pre class="log-panel">{{ logs or 'Chưa lấy được log từ Kubernetes.' }}</pre>
+{% set pod_output = logs or 'Chưa lấy được log từ Kubernetes.' %}
+{% set pod_lines = pod_output.split('\n') %}
+<pre class="log-panel" data-log-output data-log-source="pod-log-source" data-page-size="20">{{ pod_lines[-20:]|join('\n') }}</pre>
+<script type="application/json" id="pod-log-source">{{ pod_output|tojson }}</script>
 {% endblock %}

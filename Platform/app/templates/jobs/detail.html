@@ -14,9 +14,9 @@
   <div class="col-lg-4">
     <div class="card soft-card">
       <div class="card-body p-3">
-        <div class="list-group list-group-flush">
+        <div class="list-group list-group-flush" data-log-pager data-page-size="20">
           {% for job in jobs %}
-          <a class="list-group-item list-group-item-action {% if selected_job and selected_job.id == job.id %}active{% endif %}" href="{{ url_for('ui.jobs', job=job.id) }}">
+          <a data-log-entry{% if loop.index > 20 %} hidden{% endif %} class="list-group-item list-group-item-action {% if selected_job and selected_job.id == job.id %}active{% endif %}" href="{{ url_for('ui.jobs', job=job.id) }}">
             <div class="d-flex justify-content-between gap-2">
               <strong class="small">{{ job.title }}</strong>
               <span class="badge text-bg-{{ 'success' if job.status == 'Success' else ('danger' if job.status == 'Failed' else 'info') }}">{{ job.status }}</span>
@@ -61,7 +61,10 @@
         {% endif %}
 
         {% if selected_job.command %}<div class="small text-muted mb-2">$ {{ selected_job.command }}</div>{% endif %}
-        <pre class="log-panel">{{ selected_job.output or selected_job.message or 'Job chưa có output.' }}</pre>
+        {% set job_output = selected_job.output or selected_job.message or 'Job chưa có output.' %}
+        {% set job_lines = job_output.split('\n') %}
+        <pre class="log-panel" data-log-output data-log-source="job-output-source" data-page-size="20">{{ job_lines[-20:]|join('\n') }}</pre>
+        <script type="application/json" id="job-output-source">{{ job_output|tojson }}</script>
       </div>
     </div>
   </div>

@@ -384,10 +384,10 @@
     <div class="card soft-card h-100">
       <div class="card-body p-4">
         <h5 class="mb-3">Activity logs</h5>
-        <div class="d-grid gap-2" style="max-height:400px;overflow-y:auto;">
+        <div class="d-grid gap-2" data-log-pager data-page-size="20">
           {% for log in app.activity_logs %}
           {% set border_color = 'success' if log.status == 'Done' else ('danger' if log.status == 'Failed' else ('warning' if log.status == 'Warning' else 'secondary')) %}
-          <div class="border-start border-3 border-{{ border_color }} ps-3 py-1">
+          <div data-log-entry{% if loop.index > 20 %} hidden{% endif %} class="border-start border-3 border-{{ border_color }} ps-3 py-1">
             <div class="d-flex justify-content-between align-items-start">
               <strong class="{{ 'text-warning' if log.type == 'SCAN' else '' }}">{{ log.type }}</strong>
               <span class="badge text-bg-{{ 'success' if log.status == 'Done' else ('danger' if log.status == 'Failed' else ('warning' if log.status == 'Warning' else 'secondary')) }} ms-2">{{ log.status }}</span>

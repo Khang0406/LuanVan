@@ -115,7 +115,9 @@
         {% if result_message %}
           <p class="text-muted">{{ result_message }}</p>
         {% endif %}
-        <pre class="bg-dark text-light rounded p-3 mb-0" style="white-space: pre-wrap; max-height: 480px; overflow: auto;">{{ result_output }}</pre>
+        {% set result_lines = result_output.split('\n') %}
+        <pre class="log-panel mb-0" data-log-output data-log-source="cluster-log-source" data-page-size="20">{{ result_lines[-20:]|join('\n') }}</pre>
+        <script type="application/json" id="cluster-log-source">{{ result_output|tojson }}</script>
       </div>
     </div>
     {% endif %}

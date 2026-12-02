@@ -17,8 +17,9 @@
 <div class="alert alert-info">Chưa có pipeline run nào. Nhấn "Run Pipeline" để bắt đầu!</div>
 {% endif %}
 
+<div data-log-pager data-page-size="20">
 {% for run in runs %}
-<div class="card soft-card mb-4">
+<div data-log-entry{% if loop.index > 20 %} hidden{% endif %} class="card soft-card mb-4">
   <div class="card-header d-flex justify-content-between align-items-center">
     <div>
       <strong>{{ run.id }}</strong>
@@ -75,4 +76,5 @@
   </div>
 </div>
 {% endfor %}
+</div>
 {% endblock %}
