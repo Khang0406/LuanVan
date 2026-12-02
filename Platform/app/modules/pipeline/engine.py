@@ -253,27 +253,6 @@ def _deploy_databases(
 
     databases = application.get("databases", [])
 
-    if not databases and source_dir and source_dir.exists():
-        sql_files = list(source_dir.glob("*.sql")) + list(source_dir.rglob("*.sql"))
-        if sql_files and application.get("source_type") == "github":
-            sql_file = sql_files[0]
-            sql_content = sql_file.read_text(encoding="utf-8")
-            db_name = sql_file.stem or "app"
-            databases = [{
-                "name": "mysql",
-                "image": "mysql:8.0",
-                "port": 3306,
-                "kind": "StatefulSet",
-                "replicas": 1,
-                "storage_size": "1Gi",
-                "env": [
-                    {"name": "MYSQL_ROOT_PASSWORD", "value": "luanvan123"},
-                    {"name": "MYSQL_DATABASE", "value": db_name},
-                ],
-                "init_sql": {"name": sql_file.name, "content": sql_content},
-            }]
-            application["databases"] = databases
-
     if not databases:
         return
 
@@ -322,6 +301,46 @@ def _deploy_databases(
         else:
             add_activity(application, "PIPELINE",
                          f"Database {db_name} is Ready", "Done")
+
+
+def _prepare_database_initialization(
+    application: dict[str, Any], pipeline_run: dict[str, Any]
+) -> None:
+    """Load an explicitly selected SQL file from the cloned repository."""
+    configured = [
+        database for database in application.get("databases", [])
+        if database.get("init_sql_path")
+    ]
+    if not configured:
+        return
+
+    work_dir_value = pipeline_run.get("_work_dir", "")
+    if not work_dir_value:
+        raise ValueError("Không tìm thấy source checkout để đọc file SQL khởi tạo.")
+    work_dir = Path(work_dir_value).resolve()
+    if not work_dir.is_dir():
+        raise ValueError("Thư mục source của pipeline không còn tồn tại.")
+
+    max_size = 1_048_576
+    for database in configured:
+        relative_path = Path(str(database["init_sql_path"]))
+        sql_path = (work_dir / relative_path).resolve()
+        if work_dir not in (sql_path, *sql_path.parents) or not sql_path.is_file():
+            raise ValueError(f"Không tìm thấy file SQL: {relative_path.as_posix()}")
+        if sql_path.suffix.lower() != ".sql":
+            raise ValueError(f"File khởi tạo không phải .sql: {relative_path.as_posix()}")
+        if sql_path.stat().st_size > max_size:
+            raise ValueError("File SQL khởi tạo vượt quá giới hạn 1 MiB.")
+        database["init_sql"] = {
+            "name": sql_path.name,
+            "content": sql_path.read_text(encoding="utf-8"),
+        }
+        add_activity(
+            application,
+            "DATABASE",
+            f"Đã chuẩn bị file SQL khởi tạo {relative_path.as_posix()}.",
+            "Done",
+        )
 
 
 def _run_pipeline(pipeline_run: dict[str, Any]) -> None:
@@ -488,6 +507,13 @@ def _run_pipeline(pipeline_run: dict[str, Any]) -> None:
             add_activity(application, "PIPELINE", f"Sử dụng image public {public_image} (development fallback)", "Done")
 
     # === STAGE 5: DEPLOY ======================================================
+    try:
+        _prepare_database_initialization(application, pipeline_run)
+    except (OSError, UnicodeError, ValueError) as exc:
+        _update_stage(pipeline_run, "DEPLOY", "Failed", f"Database initialization: {exc}")
+        _stop_failed_pipeline(pipeline_run, "DEPLOY", application)
+        return
+
     # Re-check immediately before the destructive delete/apply sequence. The
     # plan or another application's desired usage may have changed while this
     # run was waiting/building in the queue.
@@ -546,7 +572,9 @@ def _run_pipeline(pipeline_run: dict[str, Any]) -> None:
 
         try:
             deployment_record = begin_pipeline_deployment(
-                application, pipeline_run, build_manifest(application)
+                application,
+                pipeline_run,
+                build_manifest(application, include_secret_values=False),
             )
         except Exception as exc:
             _update_stage(

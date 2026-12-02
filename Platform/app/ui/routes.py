@@ -448,6 +448,49 @@ def application_form():
     return render_template("applications/form.html", form={})
 
 
+@ui_bp.post("/applications/analyze-repository")
+@login_required
+def application_analyze_repository():
+    project = get_active_project(current_user)
+    if not project or not has_permission(current_user, APPLICATION_CREATE, project.id):
+        abort(403)
+
+    payload = request.get_json(silent=True) or {}
+    github_url = str(payload.get("github_url", "")).strip()
+    branch = str(payload.get("branch", "main")).strip() or "main"
+    requested_ref = str(payload.get("requested_ref", "")).strip()
+
+    from tempfile import TemporaryDirectory
+    from yaml import YAMLError
+
+    from app.modules.pipeline.build import analyze_repository, clone_repository
+
+    with TemporaryDirectory(prefix="platform-repository-analysis-") as temp_dir:
+        from pathlib import Path
+
+        success, output, commit_sha = clone_repository(
+            github_url, Path(temp_dir), branch, requested_ref
+        )
+        if not success:
+            return jsonify({
+                "data": None,
+                "error": {"code": "REPOSITORY_ANALYSIS_FAILED", "message": output[:1000]},
+            }), 422
+        try:
+            analysis = analyze_repository(Path(temp_dir))
+        except (OSError, UnicodeError, ValueError, YAMLError) as exc:
+            return jsonify({
+                "data": None,
+                "error": {
+                    "code": "REPOSITORY_CONFIGURATION_INVALID",
+                    "message": f"Không đọc được cấu hình repository: {exc}",
+                },
+            }), 422
+        analysis["commit_sha"] = commit_sha
+
+    return jsonify({"data": analysis, "error": None})
+
+
 @ui_bp.route("/applications/<application_id>", methods=["GET", "POST"])
 @login_required
 def application_detail(application_id):
@@ -788,7 +831,7 @@ def application_manifest_preview(application_id):
     application = _get_authorized_application(application_id)
     from app.modules.deployments.manifest import build_manifest
     from app.json_store import mask_secrets
-    manifest = build_manifest(application)
+    manifest = build_manifest(application, include_secret_values=False)
     redacted = mask_secrets(manifest)
     return jsonify({"manifest": redacted})
 

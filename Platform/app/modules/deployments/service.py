@@ -58,14 +58,27 @@ def begin_pipeline_deployment(
         }
         for service in application.get("services", [])
     ]
-    managed_database = application.get("managed_database")
-    if managed_database:
-        services = [*services, {
-            "service": managed_database.get("name", "mysql"),
-            "image": managed_database.get("image", "mysql:8.0"),
-            "digest": managed_database.get("image_digest", ""),
-            "required": managed_database.get("required", True),
-        }]
+    databases = application.get("databases", [])
+    if databases:
+        services = [*services, *(
+            {
+                "service": database.get("name", "mysql"),
+                "image": database.get("image", "mysql:8.0"),
+                "digest": database.get("image_digest", ""),
+                "required": database.get("required", True),
+                "workload_kind": database.get("kind", "StatefulSet"),
+            }
+            for database in databases
+        )]
+    else:
+        managed_database = application.get("managed_database")
+        if managed_database:
+            services = [*services, {
+                "service": managed_database.get("name", "mysql"),
+                "image": managed_database.get("image", "mysql:8.0"),
+                "digest": managed_database.get("image_digest", ""),
+                "required": managed_database.get("required", True),
+            }]
     deployment_mode = pipeline_run.get("deployment_mode") or (
         "Production" if application.get("deployment_mode", "production") == "production"
         else "Development fallback"

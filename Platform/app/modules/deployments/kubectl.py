@@ -198,8 +198,26 @@ def verify_application(
         service for service in application.get("services", [])
         if service.get("required", True)
     ]
+    databases = application.get("databases", [])
+    for database in databases:
+        if not isinstance(database, dict) or not database.get("required", True):
+            continue
+        required_services.append({
+            "name": database.get("name", "mysql"),
+            "required": True,
+            "replicas": database.get("replicas", 1),
+            "service_type": "ClusterIP",
+            "container_port": database.get("port", 3306),
+            "health_path": "",
+            "requires_service": True,
+            "workload_kind": (
+                "statefulset"
+                if database.get("kind", "StatefulSet") == "StatefulSet"
+                else "deployment"
+            ),
+        })
     managed_database = application.get("managed_database")
-    if managed_database and managed_database.get("required", True):
+    if not databases and managed_database and managed_database.get("required", True):
         required_services.append({
             "name": managed_database.get("name", "mysql"),
             "required": True,
@@ -207,15 +225,29 @@ def verify_application(
             "service_type": managed_database.get("service_type", "ClusterIP"),
             "container_port": managed_database.get("container_port", 3306),
             "health_path": "",
+            "requires_service": True,
+            "workload_kind": (
+                "deployment"
+                if managed_database.get("kind") == "Deployment"
+                or managed_database.get("statefulset") is False
+                else "statefulset"
+            ),
         })
     if not required_services:
         return False, "Application không có required service để verify.", details
 
-    per_service_timeout = max(10, timeout_seconds // len(required_services))
+    # Workloads start concurrently, but dependency-bound services may spend
+    # most of the global window waiting for a first-time database image/PVC/SQL
+    # initialization. Dividing the timeout by the number of services creates a
+    # false failure (for example 180s becomes only 90s for web + database).
+    # Give every rollout the configured readiness window.
+    per_service_timeout = max(10, timeout_seconds)
     for service in required_services:
         name = f"{application['id']}-{service['name']}"
         service_detail: dict[str, Any] = {"name": service["name"], "ready": False}
-        workload_kind = "statefulset" if service.get("statefulset") else "deployment"
+        workload_kind = service.get("workload_kind") or (
+            "statefulset" if service.get("statefulset") else "deployment"
+        )
         rollout_ok, rollout_output = run_kubectl(
             ["rollout", "status", f"{workload_kind}/{name}", "-n", namespace,
              f"--timeout={per_service_timeout}s"],
@@ -284,11 +316,15 @@ def verify_application(
             except json.JSONDecodeError:
                 errors.append(f"{name}: kubectl trả về Pod JSON không hợp lệ.")
 
-        svc_ok, svc_output = run_kubectl(
-            ["get", "service", name, "-n", namespace, "-o", "json"], timeout=30
+        requires_service = service.get(
+            "requires_service", service.get("workload_type", "web") == "web"
         )
-        if not svc_ok:
-            errors.append(f"{name}: Service không tồn tại: {svc_output}")
+        if requires_service:
+            svc_ok, svc_output = run_kubectl(
+                ["get", "service", name, "-n", namespace, "-o", "json"], timeout=30
+            )
+            if not svc_ok:
+                errors.append(f"{name}: Service không tồn tại: {svc_output}")
 
         service_detail["ready"] = not any(error.startswith(f"{name}:") for error in errors)
         details["services"].append(service_detail)
@@ -442,14 +478,19 @@ def delete_application_workloads(application: dict[str, Any]) -> tuple[bool, str
             name = f"{application['id']}-{svc['name']}"
             _run_kubectl_with_retry(["delete", "hpa", name, "-n", namespace, "--ignore-not-found=true"], timeout=20)
 
-    # 4) Delete app PVCs (skip MySQL PVCs to avoid data loss)
+    # 4) Delete only explicitly disposable PVCs. Managed database claims do
+    # not carry this label and must survive a redeploy.
+    disposable_pvc_selector = (
+        f"app.kubernetes.io/part-of={application['id']},"
+        "platform/retain-policy=Delete"
+    )
     _run_kubectl_with_retry(
-        ["patch", "-n", namespace, "-l", f"app.kubernetes.io/part-of={application['id']}",
+        ["patch", "-n", namespace, "-l", disposable_pvc_selector,
          "pvc", "-p", '{"metadata":{"finalizers":null}}', "--type=merge", "--ignore-not-found=true"],
         timeout=20,
     )
     ok_pvc, out_pvc = _run_kubectl_with_retry(
-        ["delete", "pvc", "-n", namespace, "-l", f"app.kubernetes.io/part-of={application['id']}",
+        ["delete", "pvc", "-n", namespace, "-l", disposable_pvc_selector,
          "--ignore-not-found=true", "--force", "--grace-period=0"],
         timeout=30,
     )

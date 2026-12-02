@@ -244,6 +244,10 @@ def _parse_services_from_form(form: dict[str, Any]) -> list[dict[str, Any]]:
                 "command": [c.strip() for c in raw_cmd.split(",") if c.strip()],
                 "args": [c.strip() for c in raw_args.split(",") if c.strip()],
                 "public": form.get("service_public", "on") == "on",
+                "workload_type": form.get("service_workload_type", "web").strip() or "web",
+                "runtime_profile": form.get("runtime_profile", "auto").strip() or "auto",
+                "build_context": form.get("build_context", ".").strip() or ".",
+                "dockerfile_path": form.get("dockerfile_path", "Dockerfile").strip() or "Dockerfile",
                 "cpu_request": form.get("cpu_request", "100m").strip() or "100m",
                 "cpu_limit": form.get("cpu_limit", "500m").strip() or "500m",
                 "memory_request": form.get("memory_request", "128Mi").strip() or "128Mi",
@@ -264,6 +268,17 @@ def _parse_services_from_form(form: dict[str, Any]) -> list[dict[str, Any]]:
     commands = form.getlist("service_commands")
     args_list = form.getlist("service_args")
     publics = form.getlist("service_publics")
+    workload_types = form.getlist("service_workload_types")
+    runtime_profiles = form.getlist("service_runtime_profiles")
+    database_bindings = form.getlist("service_database_bindings")
+    build_contexts = form.getlist("service_build_contexts")
+    dockerfile_paths = form.getlist("service_dockerfile_paths")
+    runtime_profile = form.get("runtime_profile", "auto").strip().lower() or "auto"
+    allowed_profiles = {
+        "auto", "dockerfile", "static", "php", "node", "python", "java", "go", "custom"
+    }
+    if runtime_profile not in allowed_profiles:
+        raise ValueError("Deployment profile không hợp lệ.")
 
     services: list[dict[str, Any]] = []
     for i, name_raw in enumerate(names):
@@ -277,6 +292,33 @@ def _parse_services_from_form(form: dict[str, Any]) -> list[dict[str, Any]]:
         svc_type = types[i].strip() if i < len(types) and types[i] else "NodePort"
         node_port = node_ports[i].strip() if i < len(node_ports) else ""
         env_raw = envs[i].strip() if i < len(envs) else ""
+        workload_type = (
+            workload_types[i].strip().lower()
+            if i < len(workload_types) and workload_types[i]
+            else "web"
+        )
+        if workload_type not in {"web", "worker"}:
+            raise ValueError(f"Loại workload của service {name} không hợp lệ.")
+        service_runtime_profile = (
+            runtime_profiles[i].strip().lower()
+            if i < len(runtime_profiles) and runtime_profiles[i]
+            else runtime_profile
+        )
+        if service_runtime_profile not in allowed_profiles:
+            raise ValueError(f"Runtime profile của service {name} không hợp lệ.")
+        build_context = (
+            build_contexts[i].strip()
+            if i < len(build_contexts) and build_contexts[i].strip()
+            else form.get("build_context", ".").strip() or "."
+        )
+        dockerfile_path = (
+            dockerfile_paths[i].strip()
+            if i < len(dockerfile_paths) and dockerfile_paths[i].strip()
+            else form.get("dockerfile_path", "Dockerfile").strip() or "Dockerfile"
+        )
+        if workload_type == "worker":
+            svc_type = "ClusterIP"
+            node_port = ""
         services.append({
             "name": name,
             "image": image,
@@ -284,7 +326,14 @@ def _parse_services_from_form(form: dict[str, Any]) -> list[dict[str, Any]]:
             "replicas": replicas,
             "service_type": svc_type,
             "node_port": node_port,
-            "public": publics[i] == "on" if i < len(publics) else True,
+            "public": workload_type == "web" and (publics[i] == "on" if i < len(publics) else True),
+            "workload_type": workload_type,
+            "runtime_profile": service_runtime_profile,
+            "build_context": build_context,
+            "dockerfile_path": dockerfile_path,
+            "database_binding": (
+                database_bindings[i] == "on" if i < len(database_bindings) else False
+            ),
             "env": parse_env_lines(env_raw),
             "command": [c.strip() for c in (commands[i].split(",") if i < len(commands) and commands[i] else "") if c.strip()],
             "args": [c.strip() for c in (args_list[i].split(",") if i < len(args_list) and args_list[i] else "") if c.strip()],
@@ -299,6 +348,106 @@ def _parse_services_from_form(form: dict[str, Any]) -> list[dict[str, Any]]:
         })
 
     return services
+
+
+def _parse_database_from_form(
+    form: dict[str, Any], application_id: str
+) -> tuple[list[dict[str, Any]], dict[str, str]]:
+    """Build an optional managed database without persisting plaintext secrets.
+
+    The returned secret map is written to the application secret store only
+    after quota validation succeeds. Database configuration persisted with the
+    application contains secret references, never the submitted password.
+    """
+    if form.get("database_enabled") != "on":
+        return [], {}
+
+    engine = form.get("database_engine", "mysql").strip().lower()
+    if engine not in {"mysql", "postgresql"}:
+        raise ValueError("Database chỉ hỗ trợ MySQL hoặc PostgreSQL.")
+
+    service_name = slugify(
+        form.get("database_service_name", "").strip()
+        or ("mysql" if engine == "mysql" else "postgresql")
+    )
+    default_database_name = application_id.replace("-", "_")
+    if default_database_name and default_database_name[0].isdigit():
+        default_database_name = f"app_{default_database_name}"
+    database_name = form.get("database_name", "").strip() or default_database_name
+    username = form.get("database_username", "").strip() or "app"
+    password = form.get("database_password", "")
+    storage_size = form.get("database_storage_size", "1Gi").strip() or "1Gi"
+    init_sql_path = form.get("database_init_sql_path", "").strip()
+
+    import re
+
+    identifier_pattern = r"[A-Za-z_][A-Za-z0-9_]{0,62}"
+    if not service_name:
+        raise ValueError("Tên service database không hợp lệ.")
+    if not re.fullmatch(identifier_pattern, database_name):
+        raise ValueError(
+            "Tên database chỉ gồm chữ, số, dấu gạch dưới và không bắt đầu bằng số."
+        )
+    if not re.fullmatch(identifier_pattern, username):
+        raise ValueError(
+            "Database username chỉ gồm chữ, số, dấu gạch dưới và không bắt đầu bằng số."
+        )
+    if len(password) < 8:
+        raise ValueError("Mật khẩu database phải có ít nhất 8 ký tự.")
+    if not re.fullmatch(r"[1-9]\d*(?:Ki|Mi|Gi|Ti)", storage_size):
+        raise ValueError("Dung lượng database phải có dạng Kubernetes, ví dụ 1Gi.")
+    if init_sql_path:
+        from app.modules.pipeline.build import validate_repository_path
+
+        init_sql_path = validate_repository_path(init_sql_path, "File SQL khởi tạo")
+        if not init_sql_path.lower().endswith(".sql"):
+            raise ValueError("File khởi tạo database phải có phần mở rộng .sql.")
+
+    database: dict[str, Any] = {
+        "name": service_name,
+        "engine": engine,
+        "kind": "StatefulSet",
+        "replicas": 1,
+        "storage_size": storage_size,
+        "service_type": "ClusterIP",
+        "public": False,
+        "cpu_request": "100m",
+        "cpu_limit": "500m",
+        "memory_request": "256Mi",
+        "memory_limit": "512Mi",
+        "init_sql_path": init_sql_path,
+    }
+    secrets = {"DB_PASSWORD": password}
+    if engine == "mysql":
+        database.update({
+            "image": "mysql:8.0",
+            "port": 3306,
+            "mount_path": "/var/lib/mysql",
+            "env": [
+                {"name": "MYSQL_DATABASE", "value": database_name},
+                {"name": "MYSQL_USER", "value": username},
+            ],
+            "secret_refs": [
+                {"name": "MYSQL_PASSWORD", "key": "DB_PASSWORD"},
+                {"name": "MYSQL_ROOT_PASSWORD", "key": "DB_ROOT_PASSWORD"},
+            ],
+        })
+        secrets["DB_ROOT_PASSWORD"] = password
+    else:
+        database.update({
+            "image": "postgres:16-alpine",
+            "port": 5432,
+            "mount_path": "/var/lib/postgresql/data",
+            "env": [
+                {"name": "POSTGRES_DB", "value": database_name},
+                {"name": "POSTGRES_USER", "value": username},
+            ],
+            "secret_refs": [
+                {"name": "POSTGRES_PASSWORD", "key": "DB_PASSWORD"},
+            ],
+        })
+
+    return [database], secrets
 
 
 def create_application(
@@ -350,7 +499,60 @@ def create_application(
             raise ValueError("Min replicas không được lớn hơn max replicas.")
         if service.get("node_port"):
             _bounded_int(service["node_port"], "NodePort", 30000, 30000, 32767)
+        if source_type == "github":
+            from app.modules.pipeline.build import validate_repository_path
+
+            validate_repository_path(
+                service.get("build_context", "."),
+                f"Build context ({service['name']})",
+            )
+            validate_repository_path(
+                service.get("dockerfile_path", "Dockerfile"),
+                f"Dockerfile path ({service['name']})",
+            )
     image = docker_image or services[0]["image"]
+    databases, database_secrets = _parse_database_from_form(form, application_id)
+
+    if databases:
+        database = databases[0]
+        if any(service.get("name") == database["name"] for service in services):
+            raise ValueError("Tên service database không được trùng với service ứng dụng.")
+        connection_env = {
+            "DB_HOST": f"{application_id}-{database['name']}",
+            "DB_PORT": str(database["port"]),
+            "DB_NAME": next(
+                item["value"] for item in database["env"]
+                if item["name"] in {"MYSQL_DATABASE", "POSTGRES_DB"}
+            ),
+            "DB_USER": next(
+                item["value"] for item in database["env"]
+                if item["name"] in {"MYSQL_USER", "POSTGRES_USER"}
+            ),
+        }
+        bound_services = [service for service in services if service.get("database_binding")]
+        if not bound_services:
+            bound_services = [services[0]]
+            services[0]["database_binding"] = True
+        for bound_service in bound_services:
+            existing_env_names = {
+                item.get("name") for item in bound_service.get("env", [])
+            }
+            bound_service.setdefault("env", []).extend(
+                {"name": name, "value": value}
+                for name, value in connection_env.items()
+                if name not in existing_env_names
+            )
+            existing_secret_names = {
+                item.get("name") for item in bound_service.get("secret_refs", [])
+            }
+            if "DB_PASSWORD" not in existing_env_names | existing_secret_names:
+                bound_service.setdefault("secret_refs", []).append({
+                    "name": "DB_PASSWORD",
+                    "key": "DB_PASSWORD",
+                })
+    else:
+        for service in services:
+            service["database_binding"] = False
 
     # Registry config for GitHub source builds
     # GitHub builds inherit the Platform-managed registry credential by
@@ -385,12 +587,14 @@ def create_application(
         "build_context": form.get("build_context", ".").strip() or ".",
         "dockerfile_path": form.get("dockerfile_path", "Dockerfile").strip() or "Dockerfile",
         "deployment_mode": form.get("deployment_mode", "production").strip() or "production",
+        "runtime_profile": form.get("runtime_profile", "auto").strip() or "auto",
         "development_fallback_enabled": form.get("development_fallback_enabled") == "on",
         "registry": registry,
         "description": form.get("description", "").strip(),
         "config_data": parse_env_map(form.get("config_data", "")),
         "secrets": [],
         "services": services,
+        "databases": databases,
         "status": "Draft",
         "url": "",
         "last_deployed_at": "",
@@ -434,6 +638,13 @@ def create_application(
                 val = vals_list[i] if i < len(vals_list) else ""
                 if key and val:
                     save_secret(application_id, key, val)
+                    application["secrets"].append(key)
+        if database_secrets:
+            from app.secret_store import save_secret
+
+            for key, value in database_secrets.items():
+                save_secret(application_id, key, value)
+                if key not in application["secrets"]:
                     application["secrets"].append(key)
         webhook_secret = form.get("webhook_secret", "").strip()
         if source_type == "github" and webhook_secret:

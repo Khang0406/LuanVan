@@ -147,7 +147,7 @@ def memory_to_mib(value: Any, field: str = "Memory") -> int:
 
 def _service_usage(service: Mapping[str, Any], replicas: int) -> dict[str, int]:
     usage = empty_usage()
-    usage["max_services"] = 1
+    usage["max_services"] = 0 if service.get("workload_type") == "worker" else 1
     usage["max_replicas"] = replicas
     cpu_request = cpu_to_millicores(
         service.get("cpu_request", "100m"), "CPU request"
@@ -352,9 +352,15 @@ def build_quota_dashboard(
 
 
 def _locked_project(project_id: int) -> Project:
+    # Quota mutations must serialize on the project row, but application
+    # persistence uses a separate delivery-store connection whose project_id
+    # foreign key needs a KEY SHARE lock on the same row. PostgreSQL FOR UPDATE
+    # conflicts with that FK check and causes a self-deadlock. FOR NO KEY UPDATE
+    # still conflicts with another quota writer while remaining compatible
+    # with the FK's KEY SHARE lock.
     project = (
         Project.query.filter_by(id=project_id, status=Project.STATUS_ACTIVE)
-        .with_for_update()
+        .with_for_update(key_share=True)
         .first()
     )
     if project is None:

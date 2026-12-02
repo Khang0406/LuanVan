@@ -204,6 +204,7 @@ def _database_url() -> str:
 # time, which quickly exhausts PostgreSQL's connection limit.
 _engine_instance = None
 _schema_verified = False
+_delivery_migration_verified = False
 
 
 def _engine():
@@ -546,7 +547,32 @@ def migrate_json_state(
     path: Path | None = None,
     backup_dir: Path | None = None,
 ) -> dict[str, int]:
+    global _delivery_migration_verified
+
+    empty_result = {
+        "applications": 0,
+        "services": 0,
+        "pipeline_runs": 0,
+        "pipeline_stages": 0,
+        "jobs": 0,
+        "audit_logs": 0,
+    }
+    if _delivery_migration_verified:
+        return empty_result
+
     initialize_schema(path)
+    # Runtime calls this compatibility function from several read paths. Check
+    # the durable marker before touching legacy JSON/backup files, and cache the
+    # completed state for the lifetime of this Web/worker process.
+    with _engine().begin() as conn:
+        marker = conn.execute(
+            text("SELECT 1 FROM delivery_migrations WHERE name = :name"),
+            {"name": MIGRATION_NAME},
+        ).first()
+    if marker:
+        _delivery_migration_verified = True
+        return empty_result
+
     files = [applications_file, pipeline_file, jobs_file, audit_file]
     default_backup_dir = Path(
         os.getenv("PLATFORM_DATA_DIR", str(applications_file.parent))
@@ -557,7 +583,7 @@ def migrate_json_state(
     pipelines = read_json(pipeline_file, [], is_list_of_dicts)
     jobs = read_json(jobs_file, [], is_list_of_dicts)
     audits = read_json(audit_file, [], is_list_of_dicts)
-    imported = {"applications": 0, "services": 0, "pipeline_runs": 0, "pipeline_stages": 0, "jobs": 0, "audit_logs": 0}
+    imported = dict(empty_result)
 
     with _engine().begin() as conn:
         marker = conn.execute(
@@ -594,6 +620,7 @@ def migrate_json_state(
             text("INSERT INTO delivery_migrations(name) VALUES (:name) ON CONFLICT DO NOTHING"),
             {"name": MIGRATION_NAME},
         )
+    _delivery_migration_verified = True
     return imported
 
 

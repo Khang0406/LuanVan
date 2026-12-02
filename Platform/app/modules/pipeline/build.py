@@ -244,6 +244,335 @@ def find_dockerfile(work_dir: Path) -> Path | None:
     return None
 
 
+def _suggestion_slug(value: str, fallback: str = "service") -> str:
+    slug = re.sub(r"[^a-z0-9-]+", "-", value.lower()).strip("-")
+    return slug or fallback
+
+
+def _profile_for_directory(directory: Path) -> str:
+    if (directory / "composer.json").is_file() or any(
+        path.is_file()
+        and not any(part in {"vendor", "node_modules", ".git"} for part in path.relative_to(directory).parts)
+        for path in directory.rglob("*.php")
+    ):
+        return "php"
+    if (directory / "package.json").is_file():
+        return "node"
+    if (directory / "requirements.txt").is_file() or (directory / "pyproject.toml").is_file():
+        return "python"
+    if any((directory / name).is_file() for name in ("pom.xml", "build.gradle", "build.gradle.kts")):
+        return "java"
+    if (directory / "go.mod").is_file():
+        return "go"
+    if (directory / "index.html").is_file():
+        return "static"
+    return "custom"
+
+
+def _dockerfile_port(path: Path, fallback: int) -> int:
+    try:
+        if path.stat().st_size > 512_000:
+            return fallback
+        content = path.read_text(encoding="utf-8", errors="ignore")
+        matches = re.findall(r"(?im)^\s*EXPOSE\s+(\d{1,5})", content)
+        if matches and 1 <= int(matches[-1]) <= 65535:
+            return int(matches[-1])
+    except OSError:
+        pass
+    return fallback
+
+
+def _workload_type(name: str) -> str:
+    lowered = name.lower()
+    return "worker" if any(token in lowered for token in ("worker", "consumer", "queue")) else "web"
+
+
+def _suggested_port(value: Any, fallback: int = 80) -> int:
+    try:
+        port = int(value)
+    except (TypeError, ValueError):
+        return fallback
+    return port if 1 <= port <= 65535 else fallback
+
+
+def analyze_repository(work_dir: Path) -> dict[str, Any]:
+    """Return reviewable deployment suggestions without executing project code."""
+    import yaml
+
+    root = work_dir.resolve()
+    dockerfiles = sorted(
+        str(path.relative_to(root))
+        for path in root.rglob("Dockerfile*")
+        if path.is_file()
+        and not any(part in {"node_modules", "vendor", ".git"} for part in path.relative_to(root).parts)
+    )
+    sql_files = sorted(
+        str(path.relative_to(root))
+        for path in root.rglob("*.sql")
+        if path.is_file()
+        and not any(part in {"node_modules", "vendor", ".git"} for part in path.relative_to(root).parts)
+    )
+
+    indicators = {
+        "php": (root / "composer.json").exists() or any(root.rglob("*.php")),
+        "node": (root / "package.json").exists(),
+        "python": (root / "requirements.txt").exists() or (root / "pyproject.toml").exists(),
+        "java": (root / "pom.xml").exists() or (root / "build.gradle").exists(),
+        "go": (root / "go.mod").exists(),
+        "static": (root / "index.html").exists(),
+    }
+    profile = "dockerfile" if dockerfiles else next(
+        (name for name in ("php", "node", "python", "java", "go", "static") if indicators[name]),
+        "custom",
+    )
+    default_ports = {
+        "php": 80,
+        "node": 3000,
+        "python": 8000,
+        "java": 8080,
+        "go": 8080,
+        "static": 80,
+        "dockerfile": 80,
+        "custom": 80,
+    }
+
+    services: list[dict[str, Any]] = []
+    databases: list[dict[str, Any]] = []
+    warnings: list[str] = []
+    analysis_source = "heuristic"
+
+    # An explicit platform descriptor is authoritative, but is still returned
+    # as a reviewable suggestion rather than deployed immediately.
+    descriptor_path = next(
+        (path for path in (root / "platform.yaml", root / "platform.yml") if path.is_file()),
+        None,
+    )
+    if descriptor_path and descriptor_path.stat().st_size <= 1_048_576:
+        descriptor = yaml.safe_load(descriptor_path.read_text(encoding="utf-8")) or {}
+        if isinstance(descriptor, dict):
+            descriptor_services = descriptor.get("services", [])
+            if not isinstance(descriptor_services, list):
+                descriptor_services = []
+            for item in descriptor_services[:50]:
+                if not isinstance(item, dict) or not item.get("name"):
+                    continue
+                build = item.get("build") if isinstance(item.get("build"), dict) else {}
+                workload = str(item.get("type", "web")).lower()
+                workload = "worker" if workload == "worker" else "web"
+                context = str(build.get("context", "."))
+                dockerfile = str(build.get("dockerfile", "Dockerfile"))
+                dependencies = item.get("dependsOn", [])
+                if not isinstance(dependencies, list):
+                    dependencies = []
+                services.append({
+                    "name": _suggestion_slug(str(item["name"])),
+                    "workload_type": workload,
+                    "build_context": context,
+                    "dockerfile_path": dockerfile,
+                    "image": str(item.get("image", "")),
+                    "runtime_profile": str(item.get("profile", "dockerfile" if build else "auto")),
+                    "port": _suggested_port(item.get("port"), 80),
+                    "public": bool(item.get("public", workload == "web")),
+                    "dependencies": [str(value) for value in dependencies],
+                })
+            descriptor_databases = descriptor.get("databases", [])
+            if not isinstance(descriptor_databases, list):
+                descriptor_databases = []
+            for item in descriptor_databases[:20]:
+                if not isinstance(item, dict) or not item.get("name"):
+                    continue
+                engine = str(item.get("engine", "mysql")).lower()
+                if engine not in {"mysql", "postgresql"}:
+                    continue
+                databases.append({
+                    "name": _suggestion_slug(str(item["name"]), engine),
+                    "engine": engine,
+                    "database": str(item.get("database", "")),
+                    "username": str(item.get("username", "app")),
+                    "storage": str(item.get("storage", "1Gi")),
+                    "init_sql_path": str(item.get("initSql", "")),
+                })
+            if services:
+                analysis_source = descriptor_path.name
+
+    # Compose is the second strongest source. Database containers become
+    # backing-service suggestions and are excluded from application services.
+    compose_path = next(
+        (path for path in (root / "docker-compose.yml", root / "docker-compose.yaml", root / "compose.yml", root / "compose.yaml") if path.is_file()),
+        None,
+    )
+    if not services and compose_path and compose_path.stat().st_size <= 1_048_576:
+        compose = yaml.safe_load(compose_path.read_text(encoding="utf-8")) or {}
+        compose_services = compose.get("services", {}) if isinstance(compose, dict) else {}
+        if isinstance(compose_services, dict):
+            for name, item in list(compose_services.items())[:50]:
+                if not isinstance(item, dict):
+                    continue
+                image = str(item.get("image", ""))
+                image_lower = image.lower()
+                engine = "postgresql" if "postgres" in image_lower else (
+                    "mysql" if any(value in image_lower for value in ("mysql", "mariadb")) else ""
+                )
+                if engine:
+                    databases.append({
+                        "name": _suggestion_slug(str(name), engine),
+                        "engine": engine,
+                        "database": "",
+                        "username": "app",
+                        "storage": "1Gi",
+                        "init_sql_path": sql_files[0] if sql_files else "",
+                    })
+                    continue
+                if any(value in image_lower for value in ("redis", "mongo", "rabbitmq", "kafka")):
+                    warnings.append(
+                        f"Compose service '{name}' dùng backing service chưa được hỗ trợ: {image or name}."
+                    )
+                    continue
+                if image and not item.get("build"):
+                    warnings.append(
+                        f"Compose service '{name}' chỉ dùng image có sẵn; hãy thêm thủ công dưới dạng Docker image."
+                    )
+                    continue
+                build = item.get("build", ".")
+                if isinstance(build, dict):
+                    context = str(build.get("context", "."))
+                    dockerfile = str(build.get("dockerfile", "Dockerfile"))
+                else:
+                    context, dockerfile = str(build), "Dockerfile"
+                ports = item.get("ports", [])
+                port = 80
+                if ports:
+                    match = re.search(r"(\d{1,5})(?:/\w+)?$", str(ports[0]))
+                    if match:
+                        port = _suggested_port(match.group(1), 80)
+                workload = _workload_type(str(name))
+                depends_on = item.get("depends_on", [])
+                if isinstance(depends_on, dict):
+                    depends_on = list(depends_on)
+                elif not isinstance(depends_on, list):
+                    depends_on = []
+                services.append({
+                    "name": _suggestion_slug(str(name)),
+                    "workload_type": workload,
+                    "build_context": context,
+                    "dockerfile_path": dockerfile,
+                    "image": image,
+                    "runtime_profile": "dockerfile" if item.get("build") else "auto",
+                    "port": port,
+                    "public": workload == "web" and bool(ports),
+                    "dependencies": [str(value) for value in depends_on],
+                })
+            if services:
+                analysis_source = compose_path.name
+
+    if not services and dockerfiles:
+        multiple = len(dockerfiles) > 1
+        for index, relative in enumerate(dockerfiles[:50]):
+            dockerfile = root / relative
+            context_path = dockerfile.parent
+            context = str(context_path.relative_to(root)) or "."
+            name_source = context_path.name if context != "." else ("web" if not multiple else f"service-{index + 1}")
+            service_profile = _profile_for_directory(context_path)
+            workload = _workload_type(name_source)
+            services.append({
+                "name": _suggestion_slug(name_source),
+                "workload_type": workload,
+                "build_context": context,
+                "dockerfile_path": relative,
+                "image": "",
+                "runtime_profile": "dockerfile",
+                "port": _dockerfile_port(dockerfile, default_ports.get(service_profile, 80)),
+                "public": workload == "web" and index == 0,
+                "dependencies": [],
+            })
+
+    if not services:
+        marker_names = {
+            "package.json", "requirements.txt", "pyproject.toml", "composer.json",
+            "pom.xml", "build.gradle", "build.gradle.kts", "go.mod", "index.html",
+        }
+        directories = sorted({path.parent for path in root.rglob("*") if path.name in marker_names})
+        directories = [path for path in directories if not any(part in {"node_modules", "vendor", ".git"} for part in path.relative_to(root).parts)]
+        for index, directory in enumerate(directories[:50] or [root]):
+            context = str(directory.relative_to(root)) or "."
+            service_profile = _profile_for_directory(directory)
+            name_source = directory.name if context != "." else "web"
+            workload = _workload_type(name_source)
+            services.append({
+                "name": _suggestion_slug(name_source),
+                "workload_type": workload,
+                "build_context": context,
+                "dockerfile_path": "Dockerfile",
+                "image": "",
+                "runtime_profile": service_profile,
+                "port": default_ports.get(service_profile, 80),
+                "public": workload == "web" and index == 0,
+                "dependencies": [],
+            })
+
+    database = ""
+    searchable_files = [root / ".env.example", root / ".env", root / "docker-compose.yml", root / "compose.yml"]
+    hints = ""
+    for candidate in searchable_files:
+        if candidate.is_file() and candidate.stat().st_size <= 512_000:
+            hints += candidate.read_text(encoding="utf-8", errors="ignore").lower()
+    if "postgres" in hints or "pgsql" in hints:
+        database = "postgresql"
+    elif "mysql" in hints or "mariadb" in hints or sql_files:
+        database = "mysql"
+    if not databases and database:
+        databases.append({
+            "name": database,
+            "engine": database,
+            "database": "",
+            "username": "app",
+            "storage": "1Gi",
+            "init_sql_path": sql_files[0] if sql_files else "",
+        })
+    if databases:
+        database = databases[0]["engine"]
+
+    database_names = {item["name"] for item in databases}
+    for service in services:
+        service["database_binding"] = bool(
+            database_names.intersection(
+                _suggestion_slug(str(value))
+                for value in service.get("dependencies", [])
+            )
+        )
+    if databases and services and not any(item["database_binding"] for item in services):
+        preferred = next(
+            (
+                item for item in services
+                if any(token in item["name"] for token in ("api", "backend", "server", "service"))
+                and item.get("workload_type") == "web"
+            ),
+            services[0],
+        )
+        preferred["database_binding"] = True
+
+    seen_service_names: dict[str, int] = {}
+    for service in services:
+        base_name = service["name"]
+        seen_service_names[base_name] = seen_service_names.get(base_name, 0) + 1
+        if seen_service_names[base_name] > 1:
+            service["name"] = f"{base_name}-{seen_service_names[base_name]}"
+
+    return {
+        "profile": profile,
+        "port": default_ports[profile],
+        "dockerfiles": dockerfiles[:20],
+        "sql_files": sql_files[:20],
+        "database": database,
+        "detected": [name for name, present in indicators.items() if present],
+        "has_dockerfile": bool(dockerfiles),
+        "services": services,
+        "databases": databases,
+        "analysis_source": analysis_source,
+        "warnings": warnings,
+    }
+
+
 def generate_default_dockerfile(work_dir: Path, service: dict[str, Any]) -> Path:
     """Generate a default Dockerfile for common project types.
 
@@ -257,11 +586,18 @@ def generate_default_dockerfile(work_dir: Path, service: dict[str, Any]) -> Path
     has_pyproject = (work_dir / "pyproject.toml").exists()
     has_go_mod = (work_dir / "go.mod").exists()
     has_pom = (work_dir / "pom.xml").exists()
+    has_gradle = (work_dir / "build.gradle").exists() or (work_dir / "build.gradle.kts").exists()
     has_index_html = (work_dir / "index.html").exists()
     has_composer = (work_dir / "composer.json").exists()
     has_php_files = list(work_dir.rglob("*.php"))
 
-    if has_composer:
+    profile = service.get("runtime_profile", "auto")
+    if profile in {"dockerfile", "custom"}:
+        raise ValueError(
+            "Profile Dockerfile/Custom yêu cầu Dockerfile hợp lệ trong build context."
+        )
+
+    if (profile == "php" and has_composer) or (profile == "auto" and has_composer):
         # PHP with Composer
         content = """FROM php:8.2-apache
 WORKDIR /var/www/html
@@ -276,8 +612,32 @@ COPY . .
 RUN chown -R www-data:www-data /var/www/html
 EXPOSE 80
 """
-    elif has_php_files:
+    elif profile == "php" or (profile == "auto" and has_php_files):
         # Plain PHP (no composer) - static/API PHP app
+        # Some student/legacy repositories keep the public entrypoint under
+        # frontend/ while Apache serves the repository root. Without a root
+        # index Apache returns 403 (directory listing is disabled). Generate a
+        # small redirect only in the isolated build checkout; never modify the
+        # user's Git repository.
+        if not (work_dir / "index.php").is_file() and not (work_dir / "index.html").is_file():
+            nested_entrypoint = next(
+                (
+                    candidate for candidate in (
+                        work_dir / "frontend" / "index.php",
+                        work_dir / "web" / "index.php",
+                    )
+                    if candidate.is_file()
+                ),
+                None,
+            )
+            if nested_entrypoint is not None:
+                relative_entrypoint = nested_entrypoint.relative_to(work_dir).as_posix()
+                (work_dir / "index.php").write_text(
+                    "<?php\n"
+                    f"header('Location: /{relative_entrypoint}');\n"
+                    "exit;\n",
+                    encoding="utf-8",
+                )
         content = """FROM php:8.2-apache
 WORKDIR /var/www/html
 RUN apt-get update && apt-get install -y \\
@@ -288,7 +648,7 @@ COPY . .
 RUN chown -R www-data:www-data /var/www/html
 EXPOSE 80
 """
-    elif has_package_json:
+    elif profile == "node" or (profile == "auto" and has_package_json):
         # Node.js / Next.js / React
         content = """FROM node:18-alpine
 WORKDIR /app
@@ -298,7 +658,7 @@ COPY . .
 EXPOSE 3000
 CMD ["npm", "start"]
 """
-    elif has_requirements or has_pyproject:
+    elif profile == "python" or (profile == "auto" and (has_requirements or has_pyproject)):
         # Python
         if has_requirements:
             install_cmd = "pip install --no-cache-dir -r requirements.txt"
@@ -311,7 +671,7 @@ RUN {install_cmd}
 EXPOSE 8000
 CMD ["python", "app.py"]
 """
-    elif has_go_mod:
+    elif profile == "go" or (profile == "auto" and has_go_mod):
         content = """FROM golang:1.21-alpine AS builder
 WORKDIR /app
 COPY go.mod go.sum ./
@@ -325,8 +685,21 @@ COPY --from=builder /app/app .
 EXPOSE 8080
 CMD ["./app"]
 """
-    elif has_pom:
-        content = """FROM maven:3.8-openjdk-17 AS builder
+    elif profile == "java" or (profile == "auto" and (has_pom or has_gradle)):
+        if has_gradle:
+            content = """FROM gradle:8-jdk17 AS builder
+WORKDIR /app
+COPY . .
+RUN gradle build -x test --no-daemon
+
+FROM eclipse-temurin:17-jre-alpine
+WORKDIR /app
+COPY --from=builder /app/build/libs/*.jar app.jar
+EXPOSE 8080
+CMD ["java", "-jar", "app.jar"]
+"""
+        else:
+            content = """FROM maven:3.8-openjdk-17 AS builder
 WORKDIR /app
 COPY pom.xml .
 RUN mvn dependency:go-offline
@@ -779,7 +1152,25 @@ def build_from_github(
                 )
                 _save_pipeline_run(pipeline_run)
                 return pipeline_run
-            dockerfile = generate_default_dockerfile(work_dir, service)
+            generation_service = service
+            application_profile = application.get("runtime_profile", "auto")
+            if (
+                service.get("runtime_profile") == "custom"
+                and application_profile in {"static", "php", "node", "python", "java", "go"}
+            ):
+                generation_service = {**service, "runtime_profile": application_profile}
+                add_activity(
+                    application,
+                    "BUILD",
+                    f"Service {service_name}: dùng profile {application_profile} được phát hiện ở cấp application.",
+                    "Done",
+                )
+            try:
+                dockerfile = generate_default_dockerfile(build_context, generation_service)
+            except ValueError as exc:
+                _update_stage(pipeline_run, "BUILD", "Failed", str(exc))
+                _save_pipeline_run(pipeline_run)
+                return pipeline_run
             add_activity(
                 application,
                 "BUILD",

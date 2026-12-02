@@ -164,7 +164,38 @@ def _build_command_args(service: dict[str, Any]) -> str:
     return lines
 
 
-def build_manifest(application: dict[str, Any]) -> str:
+def _build_database_wait_init(service: dict[str, Any]) -> str:
+    import re
+
+    env = {
+        str(item.get("name")): str(item.get("value", ""))
+        for item in service.get("env", [])
+        if isinstance(item, dict)
+    }
+    host = env.get("DB_HOST", "")
+    port = env.get("DB_PORT", "")
+    if not re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?", host) or not port.isdigit():
+        return ""
+    return f"""
+      initContainers:
+        - name: wait-for-database
+          image: busybox:1.36
+          command:
+            - sh
+            - -c
+            - until nc -z {host} {port}; do echo waiting for database; sleep 2; done
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 50m
+              memory: 32Mi"""
+
+
+def build_manifest(
+    application: dict[str, Any], *, include_secret_values: bool = True
+) -> str:
     namespace = application["namespace"]
     image_pull_secret_name = application.get("image_pull_secret", "")
     if image_pull_secret_name == "***":
@@ -271,7 +302,7 @@ data:
         )
 
     # Secret
-    secret_map = get_secret_map(application["id"])
+    secret_map = get_secret_map(application["id"]) if include_secret_values else {}
     if secret_map:
         secret_lines: list[str] = []
         for k, v in secret_map.items():
@@ -330,6 +361,16 @@ spec:
 
     # Managed databases as StatefulSet
     databases = application.get("databases", [])
+    if not databases and application.get("managed_database"):
+        legacy_database = dict(application["managed_database"])
+        legacy_database.setdefault("name", "mysql")
+        legacy_database.setdefault("image", "mysql:8.0")
+        legacy_database.setdefault(
+            "port", legacy_database.get("container_port", 3306)
+        )
+        legacy_database.setdefault("kind", "StatefulSet")
+        legacy_database.setdefault("storage_size", "1Gi")
+        databases = [legacy_database]
     for db in databases:
         db_name = db.get("name", "mysql")
         db_app_name = f"{application['id']}-{db_name}"
@@ -350,10 +391,20 @@ spec:
         )
         db_storage_class = db.get("storage_class", "")
         db_sc_yaml = f"  storageClassName: {db_storage_class}\n" if db_storage_class else ""
-        db_password = db.get("password_key", "MYSQL_ROOT_PASSWORD")
+        db_mount_path = db.get("mount_path", "/var/lib/mysql")
         db_env_lines: list[str] = []
         for env_item in db.get("env", []):
             db_env_lines.append(f"            - name: {env_item['name']}\n              value: {_yaml_value(str(env_item['value']))}")
+        for secret_ref in db.get("secret_refs", []):
+            if not isinstance(secret_ref, dict) or not secret_ref.get("name"):
+                continue
+            db_env_lines.append(
+                f"            - name: {secret_ref['name']}\n"
+                "              valueFrom:\n"
+                "                secretKeyRef:\n"
+                f"                  name: {application['id']}-secret\n"
+                f"                  key: {secret_ref.get('key', secret_ref['name'])}"
+            )
         if db_env_lines:
             db_env_lines.insert(0, "          env:")
 
@@ -481,11 +532,31 @@ spec:
             limits:
               cpu: {db_cpu_limit}
               memory: {db_memory_limit}
+          startupProbe:
+            tcpSocket:
+              port: {db_port}
+            periodSeconds: 2
+            timeoutSeconds: 1
+            failureThreshold: 90
+          readinessProbe:
+            tcpSocket:
+              port: {db_port}
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 6
           volumeMounts:
             - name: {db_name}-data
-              mountPath: /var/lib/mysql
+              mountPath: {db_mount_path}
 {db_init_sql_mount}"""
         )
+
+        if init_sql and db.get("kind") == "StatefulSet":
+            documents[-1] += f"""
+      volumes:
+        - name: init-sql
+          configMap:
+            name: {cm_name}
+"""
 
         # PVC for database
         if db.get("kind") == "StatefulSet":
@@ -523,7 +594,7 @@ spec:
 """
             )
 
-        if init_sql:
+        if init_sql and db.get("kind") != "StatefulSet":
             documents[-2] += f"""
       volumes:
         - name: {db_name}-data
@@ -560,6 +631,7 @@ spec:
     # ============================================================================
     for service in application.get("services", []):
         app_name = f"{application['id']}-{service['name']}"
+        workload_type = service.get("workload_type", "web")
 
         image = service.get("image", "")
         image_digest = service.get("image_digest", "")
@@ -569,6 +641,7 @@ spec:
         probes_yaml = _build_probes(service)
         volume_mounts, volumes = _build_storage(service)
         cmd_args = _build_command_args(service)
+        database_wait_init = _build_database_wait_init(service)
 
         resources_yaml = ""
         cpu_req = _validate_resource_quantity(service.get("cpu_request", "100m"), "cpu_request")
@@ -627,7 +700,7 @@ spec:
       labels:
         app.kubernetes.io/name: {app_name}
         app.kubernetes.io/part-of: {application["id"]}{checksum_annotation}
-    spec:{pull_secret_yaml}
+    spec:{pull_secret_yaml}{database_wait_init}
       containers:
         - name: {service["name"]}
           image: {image_ref}
@@ -647,8 +720,9 @@ spec:
         if effective_type == "NodePort" and node_port:
             node_port_yaml = f"\n      nodePort: {node_port}"
 
-        documents.append(
-            f"""apiVersion: v1
+        if workload_type == "web":
+            documents.append(
+                f"""apiVersion: v1
 kind: Service
 metadata:
   name: {app_name}
@@ -666,7 +740,7 @@ spec:
       port: {int(service.get("container_port", 80))}
       targetPort: {int(service.get("container_port", 80))}{node_port_yaml}
 """
-        )
+            )
 
         # HPA
         if service.get("autoscaling"):
@@ -745,4 +819,5 @@ def write_manifest(application: dict[str, Any]) -> Path:
     GENERATED_DIR.mkdir(parents=True, exist_ok=True)
     manifest_path = GENERATED_DIR / f"{application['id']}.yaml"
     manifest_path.write_text(build_manifest(application), encoding="utf-8")
+    manifest_path.chmod(0o600)
     return manifest_path

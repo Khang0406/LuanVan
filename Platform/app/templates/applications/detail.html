@@ -32,6 +32,7 @@
 <nav class="nav nav-pills flex-wrap gap-1 mb-4" aria-label="Application sections">
   <a class="nav-link active" href="#overview">Overview</a>
   <a class="nav-link" href="#services">Services</a>
+  {% if app.get('databases') %}<a class="nav-link" href="#databases">Database</a>{% endif %}
   <a class="nav-link" href="#deployments">Deployments</a>
   <a class="nav-link" href="#pipeline">Pipeline</a>
   <a class="nav-link" href="#monitoring">Runtime</a>
@@ -63,6 +64,7 @@
           <div><strong>Namespace:</strong> <code>{{ app.namespace }}</code></div>
           <div><strong>Owner:</strong> {{ app.owner }}</div>
           <div><strong>Source:</strong> {{ app.source_type|upper }}</div>
+          <div><strong>Profile:</strong> {{ app.runtime_profile|default('auto', true)|upper }}</div>
           {% if app.source_type == 'github' %}
           <div><strong>Repository:</strong> <code>{{ app.github_url }}</code></div>
           <div><strong>Branch/ref:</strong> {{ app.default_branch or 'main' }}{% if app.requested_ref %} / {{ app.requested_ref }}{% endif %}</div>
@@ -216,6 +218,9 @@
             <div>Image: <code>{{ service.image }}</code></div>
             <div>Digest: <code>{{ service.image_digest or '-' }}</code></div>
             <div>Port: {{ service.container_port }} | Replicas: {{ service.replicas }}</div>
+            <div>Workload: {{ service.workload_type|default('web', true)|upper }}</div>
+            <div>Database binding: {{ 'Có' if service.database_binding|default(false) else 'Không' }}</div>
+            {% if app.source_type == 'github' %}<div>Build: <code>{{ service.build_context|default('.', true) }}</code> / <code>{{ service.dockerfile_path|default('Dockerfile', true) }}</code></div>{% endif %}
             <div>Resources: {{ service.get('cpu_request','100m') }}/{{ service.get('cpu_limit','500m') }} CPU, {{ service.get('memory_request','128Mi') }}/{{ service.get('memory_limit','512Mi') }} RAM</div>
             {% if service.get('command') %}<div>Command: <code>{{ service.command|join(' ') }}</code></div>{% endif %}
             {% if service.get('args') %}<div>Args: <code>{{ service.args|join(' ') }}</code></div>{% endif %}
@@ -240,6 +245,28 @@
           {% endif %}
         </div>
         {% endfor %}
+
+        {% if app.get('databases') %}
+        <h5 class="mb-3 mt-4" id="databases">Managed database</h5>
+        {% for database in app.databases %}
+        <div class="border rounded p-3 mb-3">
+          <div class="d-flex justify-content-between">
+            <strong>{{ database.name }}</strong>
+            <div>
+              <span class="badge text-bg-info">{{ database.engine|default('database', true)|upper }}</span>
+              <span class="badge text-bg-secondary">internal</span>
+            </div>
+          </div>
+          <div class="small mt-2">
+            <div>Image: <code>{{ database.image }}</code></div>
+            <div>Workload: {{ database.kind|default('StatefulSet', true) }}</div>
+            <div>Host: <code>{{ app.id }}-{{ database.name }}</code>:{{ database.port }}</div>
+            <div>Storage: {{ database.storage_size|default('1Gi', true) }}</div>
+            <div>Password: <span class="text-muted">được quản lý bằng Kubernetes Secret</span></div>
+          </div>
+        </div>
+        {% endfor %}
+        {% endif %}
       </div>
     </div>
   </div>
