@@ -82,6 +82,7 @@
           --flannel-iface "{{ flannel_iface | default('enp0s8') }}"
       args:
         creates: /etc/systemd/system/k3s.service
+      no_log: true
 
     - name: Wait for K3s API on master
       ansible.builtin.wait_for:
@@ -114,6 +115,7 @@
         sh -s - agent --node-ip "{{ k3s_node_ip | default(ansible_host) }}" --flannel-iface "{{ flannel_iface | default('enp0s8') }}"
       args:
         creates: /etc/systemd/system/k3s-agent.service
+      no_log: true
 
 
 - name: Verify cluster from master
@@ -153,7 +155,6 @@
         fi
       changed_when: false
       when: fwd_check.rc == 0
-
     - name: Allow destination pod subnet (10.42.0.0/16) in FORWARD chain
       ansible.builtin.shell: |
         set -e
@@ -162,10 +163,3 @@
         fi
       changed_when: false
       when: fwd_check.rc == 0
-
-# ============================================================
-# Auto-deploy Prometheus + Grafana monitoring stack
-# Runs immediately after cluster is fully ready
-# ============================================================
-- name: Deploy Prometheus + Grafana monitoring stack
-  import_playbook: install_monitoring_stack.yml

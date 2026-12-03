@@ -2,8 +2,10 @@ import shutil
 import subprocess
 import os
 import secrets
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
+from threading import Lock
 from typing import Any
 
 from app.security import temporary_ansible_extra_vars
@@ -11,15 +13,19 @@ from app.security import temporary_ansible_extra_vars
 from app.config import BASE_DIR
 from app.db import db
 from app.models import InfrastructureCluster, InfrastructureServer
-from app.modules.servers.service import find_server
+from app.modules.servers.service import (
+    ANSIBLE_CONTROLLER_IMAGE,
+    _ensure_ansible_controller,
+    find_server,
+)
 
-DATA_DIR = BASE_DIR / "app" / "data"
 GENERATED_INVENTORY = BASE_DIR / "ansible" / "inventories" / "generated" / "cluster.ini"
 INSTALL_CLUSTER_PLAYBOOK = BASE_DIR / "ansible" / "playbooks" / "install_k3s_cluster.yml"
 KUBECONFIG_HOST_PATH = Path.home() / ".kube" / "config"
 K3S_TOKEN_PATH = BASE_DIR / "instance" / "k3s_cluster_token"
 GRAFANA_PASSWORD_PATH = BASE_DIR / "instance" / "grafana_admin_password"
 DEFAULT_K3S_VERSION = "v1.34.13+k3s1"
+_CLUSTER_OPERATION_LOCK = Lock()
 
 
 def _k3s_token() -> str:
@@ -156,12 +162,101 @@ def _server_inventory_line(server: dict[str, Any]) -> str:
     if key_path:
         expanded_key_path = Path(key_path).expanduser()
         if expanded_key_path.exists():
-            parts.append(f"ansible_ssh_private_key_file={expanded_key_path}")
+            inventory_key_path = (
+                f"/root/.ssh/{expanded_key_path.name}"
+                if sys.platform == "win32"
+                else str(expanded_key_path)
+            )
+            parts.append(f"ansible_ssh_private_key_file={inventory_key_path}")
 
     return " ".join(parts)
 
 
+def _run_cluster_playbook(extra_vars_file: Path | None) -> subprocess.CompletedProcess[str]:
+    if sys.platform != "win32":
+        command = [
+            "ansible-playbook",
+            "-i",
+            str(GENERATED_INVENTORY),
+            str(INSTALL_CLUSTER_PLAYBOOK),
+        ]
+        if extra_vars_file:
+            command.extend(["--extra-vars", f"@{extra_vars_file}"])
+        return subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            timeout=1800,
+            check=False,
+        )
+
+    ready, error = _ensure_ansible_controller()
+    if not ready:
+        raise RuntimeError(error)
+
+    ansible_root = BASE_DIR / "ansible"
+    inventory_in_container = (
+        Path("/ansible") / GENERATED_INVENTORY.relative_to(ansible_root)
+    ).as_posix()
+    playbook_in_container = (
+        Path("/ansible") / INSTALL_CLUSTER_PLAYBOOK.relative_to(ansible_root)
+    ).as_posix()
+    copied_vars = None
+    try:
+        command = [
+            "docker",
+            "run",
+            "--rm",
+            "--network",
+            "host",
+            "-v",
+            f"{(Path.home() / '.ssh').resolve()}:/root/.ssh",
+            "-v",
+            f"{ansible_root.resolve()}:/ansible:ro",
+            ANSIBLE_CONTROLLER_IMAGE,
+            "sh",
+            "-lc",
+            'chmod 600 /root/.ssh/id_ed25519 && exec "$@"',
+            "sh",
+            "ansible-playbook",
+            "-i",
+            inventory_in_container,
+            playbook_in_container,
+        ]
+        if extra_vars_file:
+            copied_vars = GENERATED_INVENTORY.parent / (
+                f"platform-vars-{secrets.token_hex(8)}.json"
+            )
+            shutil.copyfile(extra_vars_file, copied_vars)
+            copied_vars.chmod(0o600)
+            vars_in_container = (
+                Path("/ansible")
+                / copied_vars.relative_to(ansible_root)
+            ).as_posix()
+            command.extend(["--extra-vars", f"@{vars_in_container}"])
+        return subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            timeout=1800,
+            check=False,
+        )
+    finally:
+        if copied_vars:
+            copied_vars.unlink(missing_ok=True)
+
+
 def build_cluster_inventory(selected_nodes: list[dict[str, str]]) -> tuple[bool, str, str]:
+    if not _CLUSTER_OPERATION_LOCK.acquire(blocking=False):
+        return False, "Đang có thao tác cluster khác chạy. Vui lòng chờ hoàn tất.", ""
+
+    try:
+        return _build_cluster_inventory(selected_nodes)
+    finally:
+        _CLUSTER_OPERATION_LOCK.release()
+
+
+def _build_cluster_inventory(selected_nodes: list[dict[str, str]]) -> tuple[bool, str, str]:
     masters: list[dict[str, Any]] = []
     workers: list[dict[str, Any]] = []
 
@@ -207,12 +302,26 @@ def build_cluster_inventory(selected_nodes: list[dict[str, str]]) -> tuple[bool,
     content = "\n".join(lines)
     GENERATED_INVENTORY.parent.mkdir(parents=True, exist_ok=True)
     GENERATED_INVENTORY.write_text(content, encoding="utf-8")
+    GENERATED_INVENTORY.chmod(0o600)
     safe_content = content.replace(token, "<redacted>").replace(grafana_password, "<redacted>")
     return True, f"Đã sinh inventory: {GENERATED_INVENTORY.relative_to(BASE_DIR)}", safe_content
 
 
 def install_kubernetes(selected_nodes: list[dict[str, str]], sudo_password: str = "") -> tuple[bool, str, str]:
-    success, message, inventory_content = build_cluster_inventory(selected_nodes)
+    if not _CLUSTER_OPERATION_LOCK.acquire(blocking=False):
+        return False, "Đang có thao tác cluster khác chạy. Vui lòng chờ hoàn tất.", ""
+
+    try:
+        return _install_kubernetes_locked(selected_nodes, sudo_password)
+    finally:
+        _CLUSTER_OPERATION_LOCK.release()
+
+
+def _install_kubernetes_locked(
+    selected_nodes: list[dict[str, str]],
+    sudo_password: str,
+) -> tuple[bool, str, str]:
+    success, message, inventory_content = _build_cluster_inventory(selected_nodes)
     if not success:
         return False, message, inventory_content
 
@@ -223,13 +332,6 @@ def install_kubernetes(selected_nodes: list[dict[str, str]], sudo_password: str 
             inventory_content,
         )
 
-    command = [
-        "ansible-playbook",
-        "-i",
-        str(GENERATED_INVENTORY),
-        str(INSTALL_CLUSTER_PLAYBOOK),
-    ]
-
     sudo_password = sudo_password.strip()
     extra_vars = (
         {"ansible_become_password": sudo_password}
@@ -237,16 +339,9 @@ def install_kubernetes(selected_nodes: list[dict[str, str]], sudo_password: str 
         else {}
     )
     with temporary_ansible_extra_vars(extra_vars) as extra_vars_file:
-        if extra_vars:
-            command.extend(["--extra-vars", f"@{extra_vars_file}"])
-
         try:
-            completed = subprocess.run(
-                command,
-                capture_output=True,
-                text=True,
-                timeout=1800,
-                check=False,
+            completed = _run_cluster_playbook(
+                extra_vars_file if extra_vars else None
             )
             output = (completed.stdout + completed.stderr).strip()
             if completed.returncode == 0:
@@ -268,6 +363,8 @@ def install_kubernetes(selected_nodes: list[dict[str, str]], sudo_password: str 
         except subprocess.TimeoutExpired as exc:
             output = ((exc.stdout or "") + (exc.stderr or "")).strip()
             return False, "Cài đặt Kubernetes/K3s timeout sau 30 phút.", output
+        except (OSError, RuntimeError) as exc:
+            return False, f"Không thể khởi chạy Ansible playbook: {exc}", ""
 
 
 def _sync_kubeconfig_to_host(selected_nodes: list[dict[str, str]]) -> str:

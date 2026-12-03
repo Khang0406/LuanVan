@@ -600,8 +600,9 @@ def _run_pipeline(pipeline_run: dict[str, Any]) -> None:
         except Exception as sm_exc:
             add_activity(application, "PIPELINE", f"ServiceMonitor creation failed: {sm_exc}", "Warning")
     else:
-        _update_stage(pipeline_run, "DEPLOY", "Failed", output[:200])
-        add_activity(application, "PIPELINE", f"Deploy thất bại: {output[:200]}", "Failed")
+        safe_output = mask_secrets(output)[:1000]
+        _update_stage(pipeline_run, "DEPLOY", "Failed", safe_output)
+        add_activity(application, "PIPELINE", f"Deploy thất bại: {safe_output}", "Failed")
         _stop_failed_pipeline(pipeline_run, "DEPLOY", application)
         return
 
@@ -659,6 +660,21 @@ def _run_pipeline_safely(pipeline_run: dict[str, Any]) -> None:
             "PIPELINE",
         )
         safe_message = mask_secrets(f"Unexpected pipeline error: {exc}")
+        LOGGER.exception(
+            "Unexpected pipeline error run=%s stage=%s",
+            pipeline_run.get("id", ""),
+            active_stage,
+        )
+        pipeline_run["error"] = safe_message
+        if active_stage == "PIPELINE":
+            active_stage = next(
+                (
+                    stage.get("name", "PIPELINE")
+                    for stage in pipeline_run.get("stages", [])
+                    if stage.get("status") == "Waiting"
+                ),
+                "PIPELINE",
+            )
         if active_stage != "PIPELINE":
             _update_stage(pipeline_run, active_stage, "Failed", safe_message)
         if application:
@@ -666,7 +682,6 @@ def _run_pipeline_safely(pipeline_run: dict[str, Any]) -> None:
         else:
             pipeline_run["status"] = "Failed"
             pipeline_run["finished_at"] = _now()
-            pipeline_run["error"] = safe_message
             _save_pipeline_run(pipeline_run)
             _finish_pipeline_job(pipeline_run)
 

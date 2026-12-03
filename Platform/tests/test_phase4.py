@@ -131,22 +131,29 @@ class DurableQueueTests(unittest.TestCase):
 
     def test_worker_claims_then_executes_one_task(self):
         from app.pipeline_worker import PipelineWorker
+        from flask import Flask, has_app_context
 
         with TemporaryDirectory() as directory:
             database = Path(directory) / "app.db"
             replace_applications([_application()], database)
             reserve_pipeline_run(_run(), database)
+            flask_app = Flask("pipeline-worker-test")
+
+            def execute(_run):
+                self.assertTrue(has_app_context())
+
             with patch.dict(os.environ, {"DELIVERY_DATABASE_PATH": str(database)}), patch(
-                "app.pipeline_worker._run_pipeline_safely"
-            ) as execute:
+                "app.pipeline_worker.get_worker_flask_app", return_value=flask_app
+            ), patch("app.pipeline_worker._run_pipeline_safely", side_effect=execute) as execute_mock:
                 worker = PipelineWorker(worker_id="test-worker")
                 self.assertTrue(worker.run_once())
                 self.assertFalse(worker.run_once())
-            execute.assert_called_once()
-            self.assertEqual(execute.call_args.args[0]["status"], "Running")
+            execute_mock.assert_called_once()
+            self.assertEqual(execute_mock.call_args.args[0]["status"], "Running")
 
     def test_worker_restart_marks_running_task_interrupted(self):
         from app.pipeline_worker import PipelineWorker
+        from flask import Flask
 
         with TemporaryDirectory() as directory:
             database = Path(directory) / "app.db"
@@ -155,7 +162,10 @@ class DurableQueueTests(unittest.TestCase):
             run["status"] = "Running"
             run["stages"][0]["status"] = "Running"
             reserve_pipeline_run(run, database)
-            with patch.dict(os.environ, {"DELIVERY_DATABASE_PATH": str(database)}):
+            with patch.dict(os.environ, {"DELIVERY_DATABASE_PATH": str(database)}), patch(
+                "app.pipeline_worker.get_worker_flask_app",
+                return_value=Flask("pipeline-worker-test"),
+            ):
                 recovered = PipelineWorker(worker_id="replacement-worker").prepare()
             stored = list_pipeline_runs(path=database)[0]
             self.assertEqual(recovered, 1)
@@ -241,9 +251,12 @@ class BackupRestoreTests(unittest.TestCase):
                 "DELIVERY_DATABASE_PATH": str(database),
                 "PLATFORM_DATA_DIR": str(source),
             }), patch("app.delivery_store.migrate_default_json_state"):
-                create_app(RestoredConfig)
+                flask_app = create_app(RestoredConfig)
                 with patch("app.pipeline_worker.migrate_default_json_state"), patch(
                     "app.modules.pipeline.engine.migrate_default_json_state"
+                ), patch(
+                    "app.pipeline_worker.get_worker_flask_app",
+                    return_value=flask_app,
                 ), patch("app.pipeline_worker._run_pipeline_safely") as execute:
                     worker = PipelineWorker(worker_id="restored-worker")
                     worker.prepare()

@@ -322,13 +322,59 @@ def clusters():
     return render_template("clusters/list.html", servers=load_servers(), steps=INSTALL_STEPS)
 
 
-def _cluster_install_context(result_message: str = "", result_output: str = "") -> dict:
+def _cluster_install_context(
+    result_message: str = "",
+    result_output: str = "",
+    selected_server_ids: list[str] | None = None,
+    selected_roles: dict[str, str] | None = None,
+) -> dict:
+    servers = load_servers()
+    selected_ids = (
+        {str(server.get("id", "")) for server in servers}
+        if selected_server_ids is None
+        else {str(server_id) for server_id in selected_server_ids}
+    )
+    roles = selected_roles or {}
+    form_servers = []
+    for server in servers:
+        server_id = str(server.get("id", ""))
+        raw_role = str(roles.get(server_id, server.get("role", "Worker")))
+        form_servers.append({
+            **server,
+            "install_selected": server_id in selected_ids,
+            "install_role": "Master" if raw_role.strip().lower() == "master" else "Worker",
+        })
+
     return {
-        "servers": load_servers(),
+        "servers": form_servers,
         "steps": INSTALL_STEPS,
         "result_message": result_message,
         "result_output": result_output,
     }
+
+
+def _cluster_form_submission() -> tuple[list[dict[str, str]], list[str], dict[str, str]]:
+    servers_by_id = {str(server.get("id", "")): server for server in load_servers()}
+    selected_server_ids = list(dict.fromkeys(
+        server_id
+        for server_id in request.form.getlist("server_ids")
+        if server_id in servers_by_id
+    ))
+    selected_roles = {}
+    for server_id, server in servers_by_id.items():
+        raw_role = request.form.get(
+            f"role_{server_id}",
+            str(server.get("role", "Worker")),
+        )
+        selected_roles[server_id] = (
+            "Master" if raw_role.strip().lower() == "master" else "Worker"
+        )
+
+    selected_nodes = [
+        {"server_id": server_id, "role": selected_roles[server_id]}
+        for server_id in selected_server_ids
+    ]
+    return selected_nodes, selected_server_ids, selected_roles
 
 
 @ui_bp.route("/clusters/install")
@@ -342,25 +388,27 @@ def cluster_install():
 @login_required
 @role_required("Admin")
 def cluster_dry_run():
-    selected_nodes = [
-        {"server_id": server_id, "role": request.form.get(f"role_{server_id}", "Worker")}
-        for server_id in request.form.getlist("server_ids")
-    ]
+    selected_nodes, selected_server_ids, selected_roles = _cluster_form_submission()
     success, message, output = build_cluster_inventory(selected_nodes)
     record_completed_job("Ansible", "Sinh inventory K3s", "cluster inventory", success, output or message, command="generate cluster.ini")
     record_audit("CLUSTER_DRY_RUN", "cluster inventory", _result_label(success), message, metadata={"nodes": selected_nodes})
     flash(message, "success" if success else "danger")
-    return render_template("clusters/install.html", **_cluster_install_context(message, output))
+    return render_template(
+        "clusters/install.html",
+        **_cluster_install_context(
+            message,
+            output,
+            selected_server_ids,
+            selected_roles,
+        ),
+    )
 
 
 @ui_bp.post("/clusters/install")
 @login_required
 @role_required("Admin")
 def cluster_install_submit():
-    selected_nodes = [
-        {"server_id": server_id, "role": request.form.get(f"role_{server_id}", "Worker")}
-        for server_id in request.form.getlist("server_ids")
-    ]
+    selected_nodes, selected_server_ids, selected_roles = _cluster_form_submission()
     sudo_password = request.form.get("sudo_password", "")
     success, message, output = install_kubernetes(selected_nodes, sudo_password)
     steps = [
@@ -371,7 +419,15 @@ def cluster_install_submit():
     record_completed_job("K3s", "Cài Kubernetes/K3s bằng Ansible", "cluster", success, output or message, command="ansible-playbook install_k3s_cluster.yml", steps=steps)
     record_audit("CLUSTER_INSTALL", "cluster", _result_label(success), message, metadata={"nodes": selected_nodes})
     flash(message, "success" if success else "danger")
-    return render_template("clusters/install.html", **_cluster_install_context(message, output))
+    return render_template(
+        "clusters/install.html",
+        **_cluster_install_context(
+            message,
+            output,
+            selected_server_ids,
+            selected_roles,
+        ),
+    )
 
 
 @ui_bp.route("/clusters/detail")
@@ -1035,11 +1091,6 @@ def cicd():
         if run.get("application_id") in application_ids
     ]
     events = load_all_pipeline_events(application_ids)
-    # fallback to mock if empty
-    from .mock_data import PIPELINE_EVENTS as MOCK_EVENTS
-
-    if not events and current_user.is_admin:
-        events = MOCK_EVENTS
     stats = {
         "total": len(runs),
         "running": sum(run.get("status") in {"Running", "Queued"} for run in runs),

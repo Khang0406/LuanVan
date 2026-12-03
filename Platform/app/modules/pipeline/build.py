@@ -895,7 +895,7 @@ def build_docker_image(
     """
     if not _docker_available():
         return False, "Docker is not available — cannot build image"
-    args = ["docker", "build"]
+    args = ["docker", "buildx", "build", "--load"]
 
     if dockerfile and dockerfile.exists():
         args.extend(["-f", str(dockerfile)])
@@ -904,7 +904,20 @@ def build_docker_image(
     args.extend(["-t", image_tag, str(context)])
 
     success, output = _run_command(args, cwd=work_dir, timeout=timeout)
-    return success, output
+    if not success:
+        return False, output
+
+    image_available, inspect_output = _run_command(
+        ["docker", "image", "inspect", image_tag],
+        cwd=work_dir,
+        timeout=30,
+    )
+    if not image_available:
+        return False, (
+            "Docker build succeeded, but the image is unavailable in the local "
+            f"Docker Engine: {inspect_output}"
+        )
+    return True, output
 
 
 def push_docker_image(

@@ -77,6 +77,12 @@
 <div class="card soft-card"><div class="card-body p-4">
   <h4>Recent stage events</h4>
   <table class="table"><thead><tr><th>Time</th><th>Application</th><th>Event</th><th>Status</th></tr></thead>
-  <tbody data-log-pager data-page-size="20">{% for e in events %}<tr data-log-entry{% if loop.index > 20 %} hidden{% endif %}><td>{{ e.time }}</td><td>{{ e.actor }}</td><td>{{ e.event }}</td><td>{{ e.status }}</td></tr>{% endfor %}</tbody></table>
+  <tbody data-log-pager data-page-size="20">
+    {% for e in events %}
+    <tr data-log-entry{% if loop.index > 20 %} hidden{% endif %}><td>{{ e.time }}</td><td>{{ e.actor }}</td><td>{{ e.event }}</td><td>{{ e.status }}</td></tr>
+    {% else %}
+    <tr><td colspan="4" class="text-muted">Chưa có sự kiện pipeline nào.</td></tr>
+    {% endfor %}
+  </tbody></table>
 </div></div>
 {% endblock %}
