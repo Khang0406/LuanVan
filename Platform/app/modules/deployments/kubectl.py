@@ -500,7 +500,8 @@ def delete_application_workloads(application: dict[str, Any]) -> tuple[bool, str
     # deletion is safe in the shared project namespace and leaves quota/policy
     # objects (which carry only platform/project-id) untouched.
     for resource in (
-        "statefulset", "job", "configmap", "secret", "ingress"
+        "statefulset", "job", "configmap", "secret", "ingress",
+        "middlewares.traefik.io",
     ):
         _run_kubectl_with_retry(
             ["delete", resource, "-n", namespace, "-l", app_selector,

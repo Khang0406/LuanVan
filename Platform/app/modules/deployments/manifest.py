@@ -781,6 +781,7 @@ spec:
             tls_yaml = ""
             if ingress_tls:
                 tls_secret = ingress.get("tls_secret", f"{app_name}-tls")
+                redirect_middleware = f"{app_name}-redirect-https"
                 tls_yaml = f"""
   tls:
     - hosts:
@@ -791,11 +792,29 @@ spec:
             annotations = (
                 "\n  annotations:\n"
                 "    traefik.ingress.kubernetes.io/router.entrypoints: web,websecure\n"
+                f"    traefik.ingress.kubernetes.io/router.middlewares: {namespace}-{redirect_middleware}@kubernetescrd\n"
                 f"    cert-manager.io/cluster-issuer: {cluster_issuer}"
                 if ingress_tls
                 else "\n  annotations:\n"
                 "    traefik.ingress.kubernetes.io/router.entrypoints: web"
             )
+            if ingress_tls:
+                documents.append(
+                    f"""apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: {redirect_middleware}
+  namespace: {namespace}
+  labels:
+    app.kubernetes.io/name: {app_name}
+    app.kubernetes.io/part-of: {application["id"]}
+    managed-by: luanvan-platform
+spec:
+  redirectScheme:
+    scheme: https
+    permanent: true
+"""
+                )
             documents.append(
                 f"""apiVersion: networking.k8s.io/v1
 kind: Ingress

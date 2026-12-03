@@ -70,6 +70,9 @@ class PhaseB1NetworkingTests(unittest.TestCase):
         }
         documents = list(yaml.safe_load_all(build_manifest(application)))
         ingress = next(item for item in documents if item["kind"] == "Ingress")
+        middleware = next(
+            item for item in documents if item["kind"] == "Middleware"
+        )
         self.assertEqual(ingress["spec"]["ingressClassName"], "traefik")
         self.assertEqual(
             ingress["metadata"]["annotations"]["cert-manager.io/cluster-issuer"],
@@ -80,6 +83,16 @@ class PhaseB1NetworkingTests(unittest.TestCase):
         )
         self.assertEqual(
             ingress["spec"]["rules"][0]["http"]["paths"][0]["path"], "/v1"
+        )
+        self.assertEqual(
+            ingress["metadata"]["annotations"][
+                "traefik.ingress.kubernetes.io/router.middlewares"
+            ],
+            "project-1-default-catalog-api-redirect-https@kubernetescrd",
+        )
+        self.assertEqual(
+            middleware["spec"]["redirectScheme"],
+            {"scheme": "https", "permanent": True},
         )
 
     def test_internal_service_does_not_generate_ingress(self):
@@ -98,6 +111,7 @@ class PhaseB1NetworkingTests(unittest.TestCase):
         }
         documents = list(yaml.safe_load_all(build_manifest(application)))
         self.assertNotIn("Ingress", {item["kind"] for item in documents})
+        self.assertNotIn("Middleware", {item["kind"] for item in documents})
 
     def test_database_rejects_duplicate_hostname_and_path(self):
         app = create_app(B1TestConfig)

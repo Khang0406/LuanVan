@@ -8,6 +8,7 @@
 - Ràng buộc duy nhất ngăn hai application dùng cùng một cặp hostname/path.
 - Manifest sinh `Ingress` chuẩn `networking.k8s.io/v1`, chọn `ingressClassName: traefik`.
 - HTTPS dùng annotation `cert-manager.io/cluster-issuer` và TLS Secret riêng cho từng service.
+- Traefik Middleware bắt buộc mọi request HTTP chuyển vĩnh viễn sang HTTPS.
 - Trang application hiển thị URL, trạng thái Ingress, Certificate và DNS.
 - DNS được đối chiếu với External IP của cluster; domain trỏ sang máy chủ khác hiển thị `Mismatch`.
 - Web/API service public để trống hostname sẽ nhận URL nip.io tự động từ IP cluster.
