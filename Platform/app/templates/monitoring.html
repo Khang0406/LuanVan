@@ -170,7 +170,7 @@
           <tbody id="app-tbody">
           {% for app in app_metrics %}
           <tr>
-            <td><a href="{{ url_for('ui.application_detail', application_id=app.app_id) }}">{{ app.namespace }}</a></td>
+            <td><a href="{{ url_for('ui.application_detail', application_id=app.app_id) }}">{{ app.app_name or app.app_id }}</a></td>
             <td>
               <span id="app-pods-{{ loop.index0 }}">{{ app.ready_pods }}/{{ app.total_pods }}</span>
               {% if app.restarts > 0 %}
@@ -411,7 +411,7 @@
         var statusClass = a.status === 'Healthy' ? 'bg-success' : a.status === 'Degraded' ? 'bg-warning text-dark' : 'bg-danger';
         var restartBadge = a.restarts > 0 ? ' <span class="badge bg-warning text-dark ms-1">' + a.restarts + ' restart</span>' : '';
         appRows += '<tr>' +
-          '<td><a href="/applications/' + a.app_id + '">' + a.namespace + '</a></td>' +
+          '<td><a href="/applications/' + a.app_id + '">' + (a.app_name || a.app_id) + '</a></td>' +
           '<td>' + a.ready_pods + '/' + a.total_pods + restartBadge + '</td>' +
           '<td><span class="badge ' + statusClass + '">' + a.status + '</span></td>' +
           '</tr>';

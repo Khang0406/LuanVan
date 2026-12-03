@@ -1,5 +1,6 @@
 """Focused acceptance tests for the reduced Phase 3 scope."""
 
+import json
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -8,6 +9,7 @@ import yaml
 from app.modules.deployments.kubectl import get_application_logs
 from app.modules.deployments.manifest import build_manifest
 from app.modules.monitoring.alerting import check_thresholds, collect_and_persist
+from app.modules.monitoring.collector import application_metrics
 from app.modules.monitoring.k8s_manifests import PROMETHEUS_RULES_YAML
 from app.modules.monitoring.notifications import send_alert_email
 from app.modules.monitoring.prometheus import PrometheusClient
@@ -53,6 +55,66 @@ class MonitoringMetricTests(unittest.TestCase):
         queries = [call.args[0] for call in client.instant_query.call_args_list]
         self.assertTrue(any("container_cpu_usage_seconds_total" in q and 'namespace="phase3-app"' in q for q in queries))
         self.assertTrue(any("container_memory_working_set_bytes" in q and 'namespace="phase3-app"' in q for q in queries))
+
+    def test_prometheus_queries_are_scoped_to_application_pods(self):
+        client = PrometheusClient("http://prometheus.invalid")
+        client.instant_query = MagicMock(return_value=[])
+        client.pod_cpu_millicores("shared-project", "map")
+        query = client.instant_query.call_args.args[0]
+        self.assertIn('namespace="shared-project"', query)
+        self.assertIn('pod=~"map-.+"', query)
+
+    def test_kubectl_metrics_do_not_mix_apps_in_shared_namespace(self):
+        pods = {
+            "items": [
+                {
+                    "metadata": {
+                        "name": "map-web-abc",
+                        "namespace": "shared-project",
+                        "labels": {"app.kubernetes.io/part-of": "map"},
+                    },
+                    "status": {
+                        "phase": "Running",
+                        "conditions": [{"type": "Ready", "status": "True"}],
+                        "containerStatuses": [{"restartCount": 0}],
+                    },
+                },
+                {
+                    "metadata": {
+                        "name": "cict-web-xyz",
+                        "namespace": "shared-project",
+                        "labels": {"app.kubernetes.io/part-of": "cict"},
+                    },
+                    "status": {
+                        "phase": "Running",
+                        "conditions": [{"type": "Ready", "status": "True"}],
+                        "containerStatuses": [{"restartCount": 2}],
+                    },
+                },
+            ]
+        }
+
+        def kubectl(*args):
+            if args[:2] == ("get", "pods"):
+                return True, json.dumps(pods)
+            return True, (
+                "shared-project map-web-abc 10m 20Mi\n"
+                "shared-project cict-web-xyz 30m 40Mi"
+            )
+
+        with patch(
+            "app.modules.monitoring.collector._run_kubectl_capture",
+            side_effect=kubectl,
+        ):
+            metrics = application_metrics([
+                {"id": "map", "name": "Map Application", "namespace": "shared-project", "services": []},
+                {"id": "cict", "name": "CICT Website", "namespace": "shared-project", "services": []},
+            ])
+
+        self.assertEqual(
+            [(item["app_name"], item["total_pods"], item["restarts"]) for item in metrics],
+            [("Map Application", 1, 0), ("CICT Website", 1, 2)],
+        )
 
     def test_exactly_five_core_prometheus_rules(self):
         rules = yaml.safe_load(PROMETHEUS_RULES_YAML)["groups"][0]["rules"]

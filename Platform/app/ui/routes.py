@@ -1021,14 +1021,11 @@ def service_form():
     return redirect(url_for("ui.application_form"))
 
 
+@ui_bp.route("/deployments")
 @ui_bp.route("/deployments/detail")
 @login_required
 def deployment_detail():
-    project = get_active_project(current_user)
-    applications = load_accessible_applications(
-        current_user, project_id=project.id if project else None
-    ) if project else []
-    return render_template("deployments/detail.html", applications=applications)
+    return redirect(url_for("ui.applications"))
 
 
 @ui_bp.route("/deployments/logs")
