@@ -1,14 +1,164 @@
-{% extends 'base.html' %}{% block content %}
-<h1>Dashboard</h1>
-<p class="text-muted">Nền tảng web tự động hóa cài Kubernetes bằng Ansible và triển khai ứng dụng lên K3s/Kubernetes.</p>
-<div class="row g-3">
-{% for label, value in stats.items() %}
-  <div class="col-md"><div class="card"><div class="card-body"><h6 class="text-uppercase text-muted">{{ label }}</h6><div class="display-6">{{ value }}</div></div></div></div>
-{% endfor %}
+{% extends 'base.html' %}
+{% block content %}
+<section class="dashboard-hero mb-4">
+  <div class="dashboard-hero-copy">
+    <span class="dashboard-eyebrow">CICT PLATFORM</span>
+    <h1>Chào {{ current_user.username }}</h1>
+    <p>Theo dõi hạ tầng, ứng dụng và các hoạt động triển khai của bạn.</p>
+  </div>
+  <div class="dashboard-hero-actions">
+    {% if current_user.is_admin %}
+    <a class="btn dashboard-btn-light" href="{{ url_for('ui.servers') }}">Quản lý máy chủ</a>
+    <a class="btn dashboard-btn-primary" href="{{ url_for('ui.clusters') }}">Thiết lập Kubernetes</a>
+    {% else %}
+    <a class="btn dashboard-btn-primary" href="{{ url_for('ui.applications') }}">Mở ứng dụng</a>
+    {% endif %}
+  </div>
+  <div class="dashboard-hero-decoration" aria-hidden="true"></div>
+</section>
+
+<section class="dashboard-stat-grid mb-4" aria-label="Thống kê tổng quan">
+  {% if current_user.is_admin %}
+  <article class="dashboard-stat-card">
+    <span class="dashboard-stat-icon stat-icon-blue" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+        <rect x="3" y="4" width="18" height="7" rx="2"></rect>
+        <rect x="3" y="13" width="18" height="7" rx="2"></rect>
+        <path d="M7 7.5h.01M7 16.5h.01M11 7.5h6M11 16.5h6"></path>
+      </svg>
+    </span>
+    <div>
+      <p class="dashboard-stat-label">Máy chủ</p>
+      <p class="dashboard-stat-value">{{ stats.servers }}</p>
+      <p class="dashboard-stat-caption">Trong danh mục quản lý</p>
+    </div>
+  </article>
+  {% endif %}
+
+  <article class="dashboard-stat-card">
+    <span class="dashboard-stat-icon stat-icon-violet" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+        <rect x="3" y="3" width="7" height="7" rx="2"></rect>
+        <rect x="14" y="3" width="7" height="7" rx="2"></rect>
+        <rect x="3" y="14" width="7" height="7" rx="2"></rect>
+        <rect x="14" y="14" width="7" height="7" rx="2"></rect>
+      </svg>
+    </span>
+    <div>
+      <p class="dashboard-stat-label">Ứng dụng</p>
+      <p class="dashboard-stat-value">{{ stats.applications }}</p>
+      <p class="dashboard-stat-caption">Có thể truy cập trong project</p>
+    </div>
+  </article>
+
+  <article class="dashboard-stat-card">
+    <span class="dashboard-stat-icon stat-icon-green" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+        <path d="M5 12.5 9.5 17 19 7.5"></path>
+        <circle cx="12" cy="12" r="9"></circle>
+      </svg>
+    </span>
+    <div>
+      <p class="dashboard-stat-label">Đã triển khai</p>
+      <p class="dashboard-stat-value">{{ stats.deployments }}</p>
+      <p class="dashboard-stat-caption">Ứng dụng đang hoạt động</p>
+    </div>
+  </article>
+
+  <article class="dashboard-stat-card">
+    <span class="dashboard-stat-icon stat-icon-amber" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+        <circle cx="12" cy="12" r="9"></circle>
+        <path d="M12 7v5l3 2"></path>
+      </svg>
+    </span>
+    <div>
+      <p class="dashboard-stat-label">Tác vụ đang chạy</p>
+      <p class="dashboard-stat-value">{{ stats.jobs_running }}</p>
+      <p class="dashboard-stat-caption">Pipeline và tác vụ hạ tầng</p>
+    </div>
+  </article>
+</section>
+
+<div class="dashboard-section-heading">
+  <div>
+    <span class="dashboard-eyebrow dashboard-eyebrow-muted">WORKSPACE</span>
+    <h2>Tổng quan hoạt động</h2>
+  </div>
+  <span class="dashboard-section-note">Các bước vận hành chính</span>
 </div>
-<div class="mt-4 d-flex gap-2">
-  <a class="btn btn-primary" href="{{ url_for('servers.new_server') }}">Thêm server</a>
-  <a class="btn btn-outline-primary" href="{{ url_for('clusters.new_cluster') }}">Tạo cluster</a>
-  <a class="btn btn-outline-success" href="{{ url_for('applications.new_application') }}">Tạo application</a>
+
+<div class="dashboard-content-grid">
+  <section class="dashboard-panel dashboard-workflow">
+    <div class="dashboard-panel-heading">
+      <div>
+        <h3>Quy trình triển khai</h3>
+        <p>Từ chuẩn bị hạ tầng đến theo dõi ứng dụng.</p>
+      </div>
+    </div>
+    <ol class="dashboard-steps">
+      <li>
+        <span class="dashboard-step-number">01</span>
+        <div>
+          <strong>Khai báo máy chủ</strong>
+          <p>Thêm node và xác nhận kết nối SSH.</p>
+        </div>
+      </li>
+      <li>
+        <span class="dashboard-step-number">02</span>
+        <div>
+          <strong>Thiết lập Kubernetes</strong>
+          <p>Chuẩn bị cluster cho các workload.</p>
+        </div>
+      </li>
+      <li>
+        <span class="dashboard-step-number">03</span>
+        <div>
+          <strong>Triển khai ứng dụng</strong>
+          <p>Quản lý cấu hình và phát hành phiên bản.</p>
+        </div>
+      </li>
+      <li>
+        <span class="dashboard-step-number">04</span>
+        <div>
+          <strong>Giám sát vận hành</strong>
+          <p>Theo dõi tác vụ và trạng thái triển khai.</p>
+        </div>
+      </li>
+    </ol>
+  </section>
+
+  <section class="dashboard-panel dashboard-shortcuts">
+    <div class="dashboard-panel-heading">
+      <div>
+        <h3>Lối tắt</h3>
+        <p>Đi nhanh đến khu vực bạn cần.</p>
+      </div>
+    </div>
+    <div class="dashboard-shortcut-list">
+      {% if current_user.is_admin %}
+      <a class="dashboard-shortcut" href="{{ url_for('ui.servers') }}">
+        <span class="dashboard-shortcut-mark shortcut-mark-blue" aria-hidden="true">S</span>
+        <span><strong>Server Inventory</strong><small>Máy chủ và kết nối</small></span>
+        <span class="dashboard-shortcut-arrow" aria-hidden="true">&rarr;</span>
+      </a>
+      <a class="dashboard-shortcut" href="{{ url_for('ui.clusters') }}">
+        <span class="dashboard-shortcut-mark shortcut-mark-green" aria-hidden="true">K</span>
+        <span><strong>Kubernetes Setup</strong><small>Cluster và node</small></span>
+        <span class="dashboard-shortcut-arrow" aria-hidden="true">&rarr;</span>
+      </a>
+      {% endif %}
+      <a class="dashboard-shortcut" href="{{ url_for('ui.applications') }}">
+        <span class="dashboard-shortcut-mark shortcut-mark-violet" aria-hidden="true">A</span>
+        <span><strong>Applications</strong><small>Ứng dụng trong project</small></span>
+        <span class="dashboard-shortcut-arrow" aria-hidden="true">&rarr;</span>
+      </a>
+      <a class="dashboard-shortcut" href="{{ url_for('ui.cicd') }}">
+        <span class="dashboard-shortcut-mark shortcut-mark-amber" aria-hidden="true">C</span>
+        <span><strong>CI/CD</strong><small>Pipeline và lịch sử chạy</small></span>
+        <span class="dashboard-shortcut-arrow" aria-hidden="true">&rarr;</span>
+      </a>
+    </div>
+  </section>
 </div>
 {% endblock %}

@@ -1,0 +1,38 @@
+[
+  {
+    "id": "masterk3s",
+    "name": "MasterK3S",
+    "ip": "192.168.56.107",
+    "role": "Worker",
+    "status": "Online",
+    "cpu": "-",
+    "ram": "-",
+    "ssh_user": "vboxuser",
+    "ssh_port": 22,
+    "ssh_key_path": "~/.ssh/id_ed25519",
+    "last_check": "2026-12-02 01:05:54",
+    "last_output": "masterk3s | SUCCESS => {\"ansible_facts\": {\"discovered_interpreter_python\": \"/usr/bin/python3.12\"},\"changed\": false,\"ping\": \"pong\",\"warnings\": [\"Platform linux on host masterk3s is using the discovered Python interpreter at /usr/bin/python3.12, but future installation of another Python interpreter could change the meaning of that path. See https://docs.ansible.com/ansible-core/2.17/reference_appendices/interpreter_discovery.html for more information.\"]}",
+    "ssh_status": "OK",
+    "ansible_status": "OK (pong)",
+    "sudo_status": "Ready",
+    "preview": "SSH OK · Ansible OK (pong) · Sudo Ready · 2026-12-02 01:05:54"
+  },
+  {
+    "id": "vboxuser",
+    "name": "vboxuser",
+    "ip": "192.168.56.104",
+    "role": "Master",
+    "status": "Sudo Ready",
+    "cpu": "-",
+    "ram": "-",
+    "ssh_user": "vboxuser",
+    "ssh_port": 22,
+    "ssh_key_path": "~/.ssh/id_ed25519",
+    "last_check": "2026-12-01 04:46:22",
+    "last_output": "vboxuser | CHANGED | rc=0 | (stdout) root",
+    "ssh_status": "",
+    "ansible_status": "OK (pong)",
+    "sudo_status": "Ready",
+    "preview": "Ansible OK (pong) · Sudo Ready · 2026-12-01 04:46:22"
+  }
+]

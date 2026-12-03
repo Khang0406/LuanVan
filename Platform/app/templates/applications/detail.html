@@ -1,0 +1,467 @@
+{% extends 'base.html' %}{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <div>
+    <h1>{{ app.name }}</h1>
+    <p class="text-muted mb-0">{{ app.description or 'Application được quản lý bởi Platform.' }}</p>
+  </div>
+  <div class="d-flex flex-wrap gap-2">
+    <a class="btn btn-outline-secondary" href="{{ url_for('ui.applications') }}">Applications</a>
+    {% if has_project_permission('deployment:execute') %}
+    <form method="post" action="{{ url_for('ui.application_pipeline_trigger', application_id=app.id) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button class="btn btn-success" type="submit">Trigger Pipeline</button>
+    </form>
+    <form method="post" action="{{ url_for('ui.application_deploy', application_id=app.id) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button class="btn btn-primary" type="submit">Deploy / Apply</button>
+    </form>
+    <form method="post" action="{{ url_for('ui.application_restart', application_id=app.id) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button class="btn btn-outline-warning" type="submit">Restart</button>
+    </form>
+    {% endif %}
+  </div>
+</div>
+
+{% if app.deployment_mode == 'development' and app.development_fallback_enabled %}
+<div class="alert alert-warning">
+  <strong>Development fallback đang bật.</strong> Triển khai không phải production và không đủ điều kiện rollback bằng image.
+</div>
+{% endif %}
+
+<nav class="nav nav-pills flex-wrap gap-1 mb-4" aria-label="Application sections">
+  <a class="nav-link active" href="#overview">Overview</a>
+  <a class="nav-link" href="#services">Services</a>
+  {% if app.get('databases') %}<a class="nav-link" href="#databases">Database</a>{% endif %}
+  <a class="nav-link" href="#deployments">Deployments</a>
+  <a class="nav-link" href="#pipeline">Pipeline</a>
+  <a class="nav-link" href="#monitoring">Runtime</a>
+  <a class="nav-link" href="{{ url_for('ui.application_logs', application_id=app.id) }}">Logs</a>
+  <a class="nav-link" href="#environment">Config & Secrets</a>
+  <a class="nav-link" href="#activity">Activity</a>
+</nav>
+
+{% with messages = get_flashed_messages(with_categories=true) %}
+  {% if messages %}
+    <div class="mb-3">
+      {% for category, message in messages %}
+        <div class="alert alert-{{ category }} mb-2" style="white-space: pre-wrap;">{{ message }}</div>
+      {% endfor %}
+    </div>
+  {% endif %}
+{% endwith %}
+
+<div class="row g-4">
+  <div class="col-lg-4" id="overview">
+    <div class="card soft-card h-100">
+      <div class="card-body p-4">
+        <div class="d-flex justify-content-between mb-3">
+          <h5 class="mb-0">Overview</h5>
+          <span class="badge text-bg-{{ 'success' if app.status == 'Running' else ('danger' if 'Failed' in app.status else 'warning') }}">{{ app.status }}</span>
+        </div>
+        <div class="small d-grid gap-2">
+          <div><strong>ID:</strong> <code>{{ app.id }}</code></div>
+          <div><strong>Namespace:</strong> <code>{{ app.namespace }}</code></div>
+          <div><strong>Owner:</strong> {{ app.owner }}</div>
+          <div><strong>Source:</strong> {{ app.source_type|upper }}</div>
+          <div><strong>Profile:</strong> {{ app.runtime_profile|default('auto', true)|upper }}</div>
+          {% if app.source_type == 'github' %}
+          <div><strong>Repository:</strong> <code>{{ app.github_url }}</code></div>
+          <div><strong>Branch/ref:</strong> {{ app.default_branch or 'main' }}{% if app.requested_ref %} / {{ app.requested_ref }}{% endif %}</div>
+          {% else %}
+          <div><strong>Docker image:</strong> <code>{{ app.docker_image or app.services[0].image }}</code></div>
+          {% endif %}
+          <div><strong>Current commit:</strong> <code>{{ (current_deployment.commit_sha if current_deployment else app.current_commit_sha) or '-' }}</code></div>
+          <div><strong>Current deployment:</strong>
+            {% if current_deployment %}v{{ current_deployment.version }} / <code>{{ current_deployment.id }}</code>{% else %}-{% endif %}
+          </div>
+          <div><strong>Services:</strong> {{ runtime.services }} | <strong>Replicas:</strong> {{ runtime.replicas }}</div>
+          <div><strong>CPU:</strong> {{ runtime.cpu_limit }} | <strong>RAM:</strong> {{ runtime.memory_limit }}</div>
+          <div><strong>Last deployed:</strong> {{ app.last_deployed_at or '-' }}</div>
+          <div><strong>URL:</strong> {% if app.url %}<a href="{{ app.url }}" target="_blank" rel="noopener">{{ app.url }}</a>{% else %}<span class="text-muted">Chưa có URL</span>{% endif %}</div>
+        </div>
+        <hr>
+        <div class="d-flex flex-wrap gap-2">
+          <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('ui.application_logs', application_id=app.id) }}">Xem logs</a>
+          <a class="btn btn-outline-info btn-sm" href="#" onclick="fetchManifest();return false;">Preview manifest</a>
+          {% if has_project_permission('application:delete') %}<form method="post" action="{{ url_for('ui.application_delete_workloads', application_id=app.id) }}" onsubmit="return confirm('Xoá workloads khỏi Kubernetes?');">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button class="btn btn-outline-danger btn-sm" type="submit">Delete workloads</button>
+          </form>{% endif %}
+        </div>
+        <pre id="manifest-preview" class="mt-3 p-2 border rounded" style="max-height:300px;overflow:auto;display:none;font-size:11px;background:#f8f9fa;"></pre>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-lg-8">
+    <div class="card soft-card mb-4" id="pipeline">
+      <div class="card-body p-4">
+        <div class="d-flex justify-content-between align-items-center mb-3">
+          <h5 class="mb-0">CI/CD flow</h5>
+          <a class="btn btn-outline-primary btn-sm" href="{{ url_for('ui.application_pipeline_history', application_id=app.id) }}">Pipeline History</a>
+        </div>
+        <div class="row g-3">
+          {% for step in pipeline_steps %}
+          <div class="col-md-6">
+            <div class="border rounded p-3 h-100">
+              <div class="d-flex justify-content-between align-items-center">
+                <strong>{{ loop.index }}. {{ step.name }}</strong>
+                <span class="badge text-bg-{{ 'success' if step.status == 'Done' else ('danger' if step.status == 'Failed' else ('warning' if step.status in ['Pending','Planned','Waiting'] else 'info')) }}">{{ step.status }}</span>
+              </div>
+              <p class="text-muted small mb-0 mt-2">{{ step.note }}</p>
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+
+    <div class="card soft-card" id="monitoring">
+      <div class="card-body p-4">
+        <h5 class="mb-3">Kubernetes runtime status</h5>
+        {% if cluster_status.raw_error %}
+          <div class="alert alert-warning" style="white-space: pre-wrap;">{{ cluster_status.raw_error }}</div>
+        {% endif %}
+        <div class="row g-3">
+          <div class="col-md-4">
+            <div class="border rounded p-3 h-100">
+              <div class="text-muted small">Deployments</div>
+              <div class="display-6">{{ cluster_status.deployments|length }}</div>
+            </div>
+          </div>
+          <div class="col-md-4">
+            <div class="border rounded p-3 h-100">
+              <div class="text-muted small">Pods</div>
+              <div class="display-6">{{ cluster_status.pods|length }}</div>
+            </div>
+          </div>
+          <div class="col-md-4">
+            <div class="border rounded p-3 h-100">
+              <div class="text-muted small">Services</div>
+              <div class="display-6">{{ cluster_status.services|length }}</div>
+            </div>
+          </div>
+        </div>
+        {% if application_metric %}
+        <div class="row g-3 mt-1">
+          <div class="col-md-3"><div class="border rounded p-3"><div class="text-muted small">CPU application</div><strong>{{ application_metric.cpu_millicores or 0 }} m</strong></div></div>
+          <div class="col-md-3"><div class="border rounded p-3"><div class="text-muted small">RAM application</div><strong>{{ ((application_metric.memory_bytes or 0) / 1048576)|round(1) }} MiB</strong></div></div>
+          <div class="col-md-3"><div class="border rounded p-3"><div class="text-muted small">Ready / desired</div><strong>{{ application_metric.ready_replicas|default(application_metric.ready_pods, true) }}/{{ application_metric.desired_replicas|default(application_metric.total_pods, true) }}</strong></div></div>
+          <div class="col-md-3"><div class="border rounded p-3"><div class="text-muted small">Restart count</div><strong>{{ application_metric.restarts or 0 }}</strong></div></div>
+        </div>
+        <div class="small text-muted mt-2">
+          Source: {{ application_metric.metric_source or '-' }} · Version: {{ application_metric.deployment_version or '-' }}
+          · Digest: {% for digest in application_metric.image_digests %}<code>{{ digest }}</code>{% else %}-{% endfor %}
+        </div>
+        {% if application_metric.pods %}
+        <div class="table-responsive mt-3">
+          <table class="table table-sm align-middle">
+            <thead><tr><th>Pod</th><th>Status</th><th>CPU</th><th>RAM</th><th>Restarts</th><th>Logs</th></tr></thead>
+            <tbody>{% for pod in application_metric.pods %}
+              <tr>
+                <td><code>{{ pod.name }}</code></td><td>{{ pod.phase or ('Ready' if pod.ready else '-') }}</td>
+                <td>{{ pod.cpu_millicores or 0 }} m</td><td>{{ ((pod.memory_bytes or 0) / 1048576)|round(1) }} MiB</td>
+                <td>{{ pod.restarts or 0 }}</td>
+                <td><a href="{{ url_for('ui.application_logs', application_id=app.id, pod=pod.name) }}">Mở logs</a></td>
+              </tr>
+            {% endfor %}</tbody>
+          </table>
+        </div>
+        {% endif %}
+        {% endif %}
+        {% if scale_events %}
+        <h6 class="mt-3">HPA scale events</h6>
+        <div class="small">{% for event in scale_events %}<span class="me-3">{{ event.time }}: {{ event.direction }} → {{ event.replicas }}</span>{% endfor %}</div>
+        {% endif %}
+        {% if application_alerts %}
+        <h6 class="mt-3">Application alerts</h6>
+        {% for alert in application_alerts[:5] %}
+        <div class="small"><span class="badge {{ 'text-bg-success' if alert.state == 'Resolved' else 'text-bg-warning' }}">{{ alert.state or 'Firing' }}</span> {{ alert.message }} · <a href="{{ url_for('ui.application_logs', application_id=app.id) }}">Logs</a></div>
+        {% endfor %}
+        {% endif %}
+        <div class="table-responsive mt-3">
+          <table class="table table-sm align-middle">
+            <thead><tr><th>Pod</th><th>Phase</th><th>Node</th><th>Created</th></tr></thead>
+            <tbody>
+              {% for pod in cluster_status.pods %}
+              <tr>
+                <td><code>{{ pod.metadata.name }}</code></td>
+                <td>{{ pod.status.phase }}</td>
+                <td>{{ pod.spec.nodeName or '-' }}</td>
+                <td>{{ pod.metadata.creationTimestamp }}</td>
+              </tr>
+              {% else %}
+              <tr><td colspan="4" class="text-muted">Chưa có pod hoặc chưa kết nối được Kubernetes.</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-lg-6" id="services">
+    <div class="card soft-card h-100">
+      <div class="card-body p-4">
+        <h5 class="mb-3">Services</h5>
+        {% for service in app.services %}
+        {% set workload_name = app.id ~ '-' ~ service.name %}
+        {% set workload_runtime = deployment_runtime.get(workload_name, {}) %}
+        <div class="border rounded p-3 mb-3">
+          <div class="d-flex justify-content-between">
+            <strong>{{ service.name }}</strong>
+            <div>
+              <span class="badge text-bg-light">{{ service.service_type }}</span>
+              {% if service.get('public') == false %}<span class="badge text-bg-secondary">internal</span>{% endif %}
+            </div>
+          </div>
+          <div class="small mt-2">
+            <div>Image: <code>{{ service.image }}</code></div>
+            <div>Digest: <code>{{ service.image_digest or '-' }}</code></div>
+            <div>
+              Port: {{ service.container_port }} |
+              Cấu hình: <strong>{{ service.replicas }}</strong> replica |
+              Kubernetes: <strong>{{ workload_runtime.get('ready', 0) }}/{{ workload_runtime.get('desired', service.replicas) }}</strong> ready
+            </div>
+            <div>Workload: {{ service.workload_type|default('web', true)|upper }}</div>
+            <div>Database binding: {{ 'Có' if service.database_binding|default(false) else 'Không' }}</div>
+            {% if app.source_type == 'github' %}<div>Build: <code>{{ service.build_context|default('.', true) }}</code> / <code>{{ service.dockerfile_path|default('Dockerfile', true) }}</code></div>{% endif %}
+            <div>Resources: {{ service.get('cpu_request','100m') }}/{{ service.get('cpu_limit','500m') }} CPU, {{ service.get('memory_request','128Mi') }}/{{ service.get('memory_limit','512Mi') }} RAM</div>
+            {% if service.get('command') %}<div>Command: <code>{{ service.command|join(' ') }}</code></div>{% endif %}
+            {% if service.get('args') %}<div>Args: <code>{{ service.args|join(' ') }}</code></div>{% endif %}
+            <div>Autoscaling: {{ 'On' if service.autoscaling else 'Off' }}</div>
+            {% if service.get('readinessProbe') %}
+            <div class="mt-1"><span class="badge text-bg-info">Readiness: {{ service.readinessProbe.type }} {{ service.readinessProbe.path or '' }}</span></div>
+            {% endif %}
+            {% if service.get('livenessProbe') %}
+            <div class="mt-1"><span class="badge text-bg-info">Liveness: {{ service.livenessProbe.type }}</span></div>
+            {% endif %}
+          </div>
+          {% if service.get('env') %}
+          <div class="mt-2">
+            <strong class="small">Env:</strong>
+            <div class="small text-muted">
+              {% for item in service.env %}<code>{{ item.name }}</code>={{ '***' if ('PASSWORD' in item.name|upper or 'SECRET' in item.name|upper or 'TOKEN' in item.name|upper or 'KEY' in item.name|upper) else item.value }}{% if not loop.last %}, {% endif %}{% endfor %}
+            </div>
+          </div>
+          {% endif %}
+          {% if service.get('ingress') %}
+          <div class="mt-1"><span class="badge text-bg-primary">Ingress: {{ service.ingress.host }}{{ service.ingress.path }}</span>{% if service.ingress.tls %} <span class="badge text-bg-success">TLS</span>{% endif %}</div>
+          {% endif %}
+          {% if has_project_permission('service:scale') %}
+          <div class="mt-3 pt-3 border-top">
+            {% if service.autoscaling %}
+            <div class="alert alert-info py-2 mb-0 small">
+              Service đang được HPA quản lý nên scale thủ công đã bị khóa.
+            </div>
+            {% else %}
+            <form method="post" action="{{ url_for('ui.application_scale', application_id=app.id) }}" class="row g-2 align-items-end" onsubmit="return confirmServiceScale(event, this, {{ service.replicas|int }});">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <input type="hidden" name="service" value="{{ service.name }}">
+              <div class="col-sm-4">
+                <label class="form-label small mb-1" for="replicas-{{ loop.index }}">Số replica mong muốn</label>
+                <input
+                  class="form-control form-control-sm"
+                  id="replicas-{{ loop.index }}"
+                  name="replicas"
+                  type="number"
+                  min="0"
+                  max="{{ service_scale_limits.get(service.name, scale_max_replicas) }}"
+                  value="{{ service.replicas }}"
+                  required
+                >
+              </div>
+              <div class="col-sm-8 d-flex flex-wrap gap-2">
+                <button class="btn btn-outline-secondary btn-sm" type="submit" name="direction" value="down" {% if service.replicas|int <= 0 %}disabled{% endif %}>− Scale down</button>
+                <button class="btn btn-outline-primary btn-sm" type="submit">Áp dụng</button>
+                <button class="btn btn-primary btn-sm" type="submit" name="direction" value="up">+ Scale up</button>
+              </div>
+            </form>
+            <div class="form-text">Scale up phải còn quota; scale down luôn được ưu tiên cho phép.</div>
+            {% endif %}
+          </div>
+          {% endif %}
+        </div>
+        {% endfor %}
+
+        {% if app.get('databases') %}
+        <h5 class="mb-3 mt-4" id="databases">Managed database</h5>
+        {% for database in app.databases %}
+        <div class="border rounded p-3 mb-3">
+          <div class="d-flex justify-content-between">
+            <strong>{{ database.name }}</strong>
+            <div>
+              <span class="badge text-bg-info">{{ database.engine|default('database', true)|upper }}</span>
+              <span class="badge text-bg-secondary">internal</span>
+            </div>
+          </div>
+          <div class="small mt-2">
+            <div>Image: <code>{{ database.image }}</code></div>
+            <div>Workload: {{ database.kind|default('StatefulSet', true) }}</div>
+            <div>Host: <code>{{ app.id }}-{{ database.name }}</code>:{{ database.port }}</div>
+            <div>Storage: {{ database.storage_size|default('1Gi', true) }}</div>
+            <div>Password: <span class="text-muted">được quản lý bằng Kubernetes Secret</span></div>
+          </div>
+        </div>
+        {% endfor %}
+        {% endif %}
+      </div>
+    </div>
+  </div>
+
+  <div class="col-lg-6" id="environment">
+    <div class="card soft-card mb-4">
+      <div class="card-body p-4">
+        <h5 class="mb-3">ConfigMap</h5>
+        {% if app.get('config_data') %}
+        <table class="table table-sm">
+          <thead><tr><th>Key</th><th>Value</th></tr></thead>
+          <tbody>{% for k, v in app.config_data.items() %}
+            <tr><td><code>{{ k }}</code></td><td><code>{{ v }}</code></td></tr>
+          {% endfor %}</tbody>
+        </table>
+        {% else %}
+        <p class="text-muted">Chưa cấu hình ConfigMap.</p>
+        {% endif %}
+
+        <h5 class="mt-4 mb-3">Secrets <small class="text-muted">(giá trị đã được ẩn — không hiển thị lại sau khi lưu)</small></h5>
+        <div id="secrets-list" class="mb-2">
+          {% if app.get('secrets') %}
+            {% for key in app.secrets %}<span class="badge text-bg-danger me-1 mb-1">{{ key }}</span>{% endfor %}
+          {% else %}
+            <span class="text-muted">Chưa có secret.</span>
+          {% endif %}
+        </div>
+        {% if has_project_permission('application:update') %}<form method="post" action="{{ url_for('ui.application_detail', application_id=app.id) }}" class="row g-2">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="add_secret" value="1">
+          <div class="col-md-5"><input class="form-control form-control-sm" name="secret_key" placeholder="KEY_NAME" required></div>
+          <div class="col-md-5"><input class="form-control form-control-sm" type="password" name="secret_value" placeholder="giá trị bí mật" required autocomplete="new-password"></div>
+          <div class="col-md-2"><button class="btn btn-outline-primary btn-sm w-100" type="submit">Thêm</button></div>
+        </form>
+        <form method="post" action="{{ url_for('ui.application_detail', application_id=app.id) }}" class="d-flex gap-2 mt-2">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="delete_secret" value="1">
+          <select class="form-select form-select-sm" name="secret_key_delete">
+            {% if app.get('secrets') %}{% for key in app.secrets %}<option value="{{ key }}">{{ key }}</option>{% endfor %}{% endif %}
+          </select>
+          <button class="btn btn-outline-danger btn-sm" type="submit" onclick="return confirm('Xoá secret này?');">Xoá</button>
+        </form>{% endif %}
+
+        {% if app.source_type == 'github' %}
+        <hr class="mt-4">
+        <h6>Container Registry</h6>
+        {% if registry_status.configured and registry_status.source == 'platform' %}
+        <div class="alert alert-success">Application dùng credential chung của Platform: <strong>{{ registry_status.registry }}</strong> / <strong>{{ registry_status.username }}</strong>.</div>
+        {% elif registry_status.source == 'platform_missing' %}
+        <div class="alert alert-warning">Admin chưa cấu hình credential chung.</div>
+        {% elif registry_status.configured %}
+        <div class="alert alert-info">Application dùng registry override riêng.</div>
+        {% endif %}
+        {% if registry_status.source != 'platform' and has_project_permission('application:update') %}
+        <form method="post" action="{{ url_for('ui.application_registry_use_platform', application_id=app.id) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button class="btn btn-outline-primary btn-sm" type="submit">Dùng credential chung của Platform</button>
+        </form>
+        {% endif %}
+        {% endif %}
+      </div>
+    </div>
+  </div>
+
+  <div class="col-12" id="deployments">
+    <div class="card soft-card">
+      <div class="card-body p-4">
+        <h5 class="mb-3">Deployment history</h5>
+        <div class="table-responsive">
+          <table class="table table-sm align-middle">
+            <thead>
+              <tr><th>Version</th><th>Commit / Images</th><th>Actor / Time</th><th>Status</th><th>URL</th><th></th></tr>
+            </thead>
+            <tbody>
+            {% for deployment in deployments %}
+              <tr>
+                <td>
+                  <strong>v{{ deployment.version }}</strong>
+                  {% if deployment.id == app.current_deployment_id %}<span class="badge text-bg-primary">Current</span>{% endif %}
+                  {% if deployment.rollback_of_deployment_id %}<div class="small text-muted">Rollback of {{ deployment.rollback_of_deployment_id }}</div>{% endif %}
+                </td>
+                <td>
+                  <code>{{ deployment.commit_sha[:12] if deployment.commit_sha else '-' }}</code>
+                  {% for image in deployment.services %}
+                  <div class="small"><code>{{ image.image }}</code>{% if image.digest %}<br><code>{{ image.digest }}</code>{% endif %}</div>
+                  {% endfor %}
+                </td>
+                <td>{{ deployment.actor }}<div class="small text-muted">{{ deployment.finished_at or deployment.started_at }}</div></td>
+                <td>
+                  <span class="badge text-bg-{{ 'success' if deployment.status == 'Ready' else ('danger' if deployment.status == 'Failed' else 'warning') }}">{{ deployment.status }}</span>
+                  <div class="small text-muted">{{ deployment.deployment_mode }}</div>
+                </td>
+                <td>{% if deployment.url %}<a href="{{ deployment.url }}" target="_blank" rel="noopener">{{ deployment.url }}</a>{% else %}-{% endif %}</td>
+                <td>
+                  <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('ui.application_deployment_detail', application_id=app.id, deployment_id=deployment.id) }}">Chi tiết</a>
+                  {% if has_project_permission('deployment:rollback') and deployment.rollback_eligible and deployment.status == 'Ready' and deployment.id != app.current_deployment_id %}
+                  <form class="d-inline" method="post" action="{{ url_for('ui.application_deployment_rollback', application_id=app.id, deployment_id=deployment.id) }}" onsubmit="return confirm('Rollback về v{{ deployment.version }}?');">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <button class="btn btn-outline-warning btn-sm" type="submit">Rollback</button>
+                  </form>
+                  {% endif %}
+                </td>
+              </tr>
+            {% else %}
+              <tr><td colspan="6" class="text-muted">Chưa có deployment versioned. Hãy chạy pipeline.</td></tr>
+            {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-lg-6" id="activity">
+    <div class="card soft-card h-100">
+      <div class="card-body p-4">
+        <h5 class="mb-3">Activity logs</h5>
+        <div class="d-grid gap-2" data-log-pager data-page-size="20">
+          {% for log in app.activity_logs %}
+          {% set border_color = 'success' if log.status == 'Done' else ('danger' if log.status == 'Failed' else ('warning' if log.status == 'Warning' else 'secondary')) %}
+          <div data-log-entry{% if loop.index > 20 %} hidden{% endif %} class="border-start border-3 border-{{ border_color }} ps-3 py-1">
+            <div class="d-flex justify-content-between align-items-start">
+              <strong class="{{ 'text-warning' if log.type == 'SCAN' else '' }}">{{ log.type }}</strong>
+              <span class="badge text-bg-{{ 'success' if log.status == 'Done' else ('danger' if log.status == 'Failed' else ('warning' if log.status == 'Warning' else 'secondary')) }} ms-2">{{ log.status }}</span>
+            </div>
+            <div class="text-muted small">{{ log.time }}</div>
+            <div class="small" style="white-space: pre-wrap; word-break: break-word;">{{ log.message }}</div>
+          </div>
+          {% else %}
+          <p class="text-muted">Chưa có activity.</p>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+function confirmServiceScale(event, form, currentReplicas) {
+  const direction = event.submitter ? event.submitter.value : '';
+  const input = form.querySelector('input[name="replicas"]');
+  let target = Number.parseInt(input.value, 10);
+  if (direction === 'up') target = currentReplicas + 1;
+  if (direction === 'down') target = Math.max(0, currentReplicas - 1);
+  if (target === 0 && currentReplicas > 0) {
+    return window.confirm('Scale về 0 sẽ dừng toàn bộ Pod của service này. Tiếp tục?');
+  }
+  return true;
+}
+
+function fetchManifest() {
+  const pre = document.getElementById('manifest-preview');
+  pre.style.display = 'block'; pre.textContent = 'Loading...';
+  fetch('{{ url_for("ui.application_manifest_preview", application_id=app.id) }}')
+    .then(r => r.json()).then(d => { pre.textContent = d.manifest; })
+    .catch(e => { pre.textContent = 'Failed to load manifest: ' + e; });
+}
+</script>
+{% endblock %}

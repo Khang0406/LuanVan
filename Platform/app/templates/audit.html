@@ -1,0 +1,38 @@
+{% extends 'base.html' %}{% block content %}
+<div class="d-flex justify-content-between align-items-start mb-4">
+  <div>
+    <h1>Audit Log</h1>
+    <p class="text-muted mb-0">Theo dõi thao tác thật của user trên hạ tầng, ứng dụng, monitoring và tài khoản.</p>
+  </div>
+  <span class="badge text-bg-light">{{ logs|length }} event(s)</span>
+</div>
+
+<div class="card soft-card">
+  <div class="card-body p-4">
+    {% if not logs %}
+    <div class="alert alert-info mb-0">Chưa có audit event nào. Hệ thống sẽ ghi lại khi user đăng nhập, deploy, cài cluster, sửa monitoring hoặc thao tác server/app.</div>
+    {% else %}
+    <div class="table-responsive">
+      <table class="table align-middle">
+        <thead>
+          <tr><th>Time</th><th>User</th><th>Action</th><th>Target</th><th>Result</th><th>Message</th><th>IP</th></tr>
+        </thead>
+        <tbody data-log-pager data-page-size="20">
+          {% for log in logs %}
+          <tr data-log-entry{% if loop.index > 20 %} hidden{% endif %}>
+            <td class="small text-muted">{{ log.time or log.created_at }}</td>
+            <td><strong>{{ log.user }}</strong><div class="small text-muted">{{ log.role }}</div></td>
+            <td><code>{{ log.action }}</code></td>
+            <td>{{ log.target }}</td>
+            <td><span class="badge text-bg-{{ 'success' if log.result == 'SUCCESS' else ('danger' if log.result == 'FAILED' else 'warning') }}">{{ log.result }}</span></td>
+            <td class="small">{{ log.message }}</td>
+            <td class="small text-muted">{{ log.ip }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

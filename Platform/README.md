@@ -1,31 +1,94 @@
-# CICT Platform
+# CICT Delivery Platform
 
-Source demo mới cho luận văn: nền tảng web tự động hóa cài đặt K3s/Kubernetes bằng Ansible và triển khai ứng dụng web/microservices.
+Nền tảng Kubernetes tự quản cho application/container đa service: GitHub
+webhook, pipeline `SOURCE → BUILD → TEST → PUSH → DEPLOY → VERIFY`, deployment
+history/rollback, PVC, quota, HPA, Prometheus/Grafana, logs, alert/SMTP và audit.
 
-## Chạy nhanh
+## Chạy local
+
+Cần Docker (chạy PostgreSQL + Redis):
 
 ```bash
-cd Platform
+docker compose up -d --wait
+```
+
+Tạo venv và chạy web app:
+
+```bash
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env
+python scripts/manage_database.py upgrade
 python run.py
 ```
 
-Tài khoản demo mặc định: `admin` / `admin`.
+Mở terminal thứ hai để pipeline queued được xử lý (Celery worker):
 
-## Kịch bản demo chính
+```bash
+source .venv/bin/activate
+python run_worker.py
+```
 
-1. Admin thêm server vào Server Inventory.
-2. Admin tạo cluster và chọn node master/worker.
-3. Admin chạy Ansible ping để kiểm tra SSH.
-4. Admin chạy playbook cài K3s cluster.
-5. Admin refresh node status bằng `kubectl get nodes`.
-6. Developer tạo application/service từ Docker image.
-7. Developer deploy service lên Kubernetes, xem pod status/logs và scale replicas.
+Web restart không xóa queue. Nếu worker bị dừng giữa một pipeline, worker
+mới đánh dấu run `Interrupted`; operator review rồi Retry để tạo run mới.
 
-## Lưu ý
+Nếu chưa có Docker, có thể chạy fallback SQLite bằng cách bỏ `DATABASE_URL` và
+`REDIS_URL` trong `.env`, rồi dùng worker cũ `python -m app.pipeline_worker`.
 
-- Đây là MVP demo trong thời gian ngắn, ưu tiên chạy được luồng end-to-end.
-- Production cần chuyển SQLite sang PostgreSQL, mã hóa secret/SSH credential, bổ sung queue bất đồng bộ, RBAC đầy đủ và backup.
+Tài khoản development được seed cho ba role: Admin, Developer và Viewer. Không
+dùng password development trong production. Production yêu cầu
+`FLASK_SECRET_KEY`, password bootstrap mạnh và `COOKIE_SECURE=true`.
+
+## Kiểm tra
+
+Để kiểm tra web app trên máy local, chạy từ thư mục `Platform` sau khi đã tạo
+`.venv` và cài dependencies theo mục “Chạy local”:
+
+```bash
+source .venv/bin/activate
+docker compose up -d --wait &&
+python scripts/manage_database.py upgrade &&
+python run.py
+```
+
+`--wait` đợi PostgreSQL và Redis sẵn sàng. `&&` chỉ chạy bước tiếp theo khi
+bước trước thành công. Mở địa chỉ Flask in ra trong terminal (mặc định là
+`http://127.0.0.1:8000`).
+
+Chạy bộ kiểm thử và các lệnh kiểm tra mã nguồn:
+
+```bash
+python -m unittest discover -s tests -v
+python -m compileall -q app tests scripts
+git diff --check
+kubectl kustomize k8s/platform | kubectl create --dry-run=client --validate=false -f -
+```
+
+## Tài liệu
+
+- [Kiến trúc](docs/architecture.md)
+- [Thiết kế Phase A — PostgreSQL + Redis + API](docs/phase-a-postgresql-redis-design.md)
+- [Nhật ký triển khai Phase A](docs/phase-a-implementation-log.md)
+- [Quản lý Alembic migration](docs/database-migrations.md)
+- [Cutover SQLite sang PostgreSQL + Redis/Celery](docs/postgresql-cutover.md)
+- [Phase A.3.2 — Xác minh email](docs/phase-a32-email-verification.md)
+- [Phase A.3.3 — Bảo mật và khôi phục tài khoản](docs/phase-a33-account-security.md)
+- [Phase A.4.1 — Project và thành viên](docs/phase-a41-project-membership.md)
+- [Phase A.4.2 — RBAC theo project](docs/phase-a42-project-rbac.md)
+- [Đơn giản hóa Owner và role thành viên](docs/project-role-simplification.md)
+- [Phase A.4.3 — API token theo project](docs/phase-a43-project-api-tokens.md)
+- [Hardening sau A.4](docs/phase-a4-hardening-review.md)
+- [Phase A.5.1 — Subscription Plan](docs/phase-a51-subscription-plans.md)
+- [PostgreSQL Infrastructure Inventory và K3s GCP](docs/postgresql-infrastructure-inventory.md)
+- [Phase A.5.2 — Usage Calculator và Quota Validation](docs/phase-a52-quota-validation.md)
+- [Phase A.5.3 — Kubernetes ResourceQuota và LimitRange](docs/phase-a53-kubernetes-quotas.md)
+- [Phase A.5.4 — Dashboard quota và cảnh báo](docs/phase-a54-quota-dashboard.md)
+- [Scale application theo service](docs/application-scaling.md)
+- [Deployment runbook](docs/deployment-runbook.md)
+- [Backup/restore](docs/backup-restore.md)
+- [Security/RBAC](docs/security-model.md)
+- [Nghiệm thu Giai đoạn 4](docs/phase4-production-acceptance.md)
+- [So sánh Vercel](docs/vercel-comparison.md)
+
+Không commit `.env`, `instance/`, kubeconfig, populated Kubernetes Secret,
+registry credential, webhook secret hoặc backup chứa dữ liệu nhạy cảm.

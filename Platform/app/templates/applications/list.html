@@ -1,11 +1,71 @@
 {% extends 'base.html' %}{% block content %}
-<div class="d-flex justify-content-between"><h1>Applications</h1><a class="btn btn-primary" href="{{ url_for('applications.new_application') }}">Tạo application</a></div>
-{% for app in applications %}
-<div class="card mb-3"><div class="card-body">
-  <div class="d-flex justify-content-between"><div><h4>{{ app.name }}</h4><p class="text-muted">namespace: {{ app.namespace }} | owner: {{ app.owner }}</p></div><a class="btn btn-outline-primary" href="{{ url_for('applications.new_service', app_id=app.id) }}">Thêm service</a></div>
-  <table class="table"><thead><tr><th>Service</th><th>Image</th><th>Replicas</th><th>Status</th><th></th></tr></thead><tbody>
-  {% for svc in app.services %}<tr><td>{{ svc.name }}</td><td>{{ svc.image }}</td><td>{{ svc.replicas }}</td><td>{{ svc.status }}</td><td><a href="{{ url_for('deployments.detail', service_id=svc.id) }}">Chi tiết</a></td></tr>{% endfor %}
-  </tbody></table>
-</div></div>
-{% endfor %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <div>
+    <h1>Applications{% if project %} · {{ project.name }}{% endif %}</h1>
+    <p class="text-muted">Chỉ hiển thị application thuộc project hiện tại.</p>
+  </div>
+  {% if has_project_permission('application:create') %}<a class="btn btn-primary" href="{{ url_for('ui.application_form') }}">+ Tạo application</a>{% endif %}
+</div>
+
+{% with messages = get_flashed_messages(with_categories=true) %}
+  {% if messages %}
+    <div class="mb-3">
+      {% for category, message in messages %}
+        <div class="alert alert-{{ category }} mb-2" style="white-space: pre-wrap;">{{ message }}</div>
+      {% endfor %}
+    </div>
+  {% endif %}
+{% endwith %}
+
+<div class="row g-4">
+  {% for app in applications %}
+  <div class="col-lg-4">
+    <div class="card soft-card h-100">
+      <div class="card-body p-4">
+        <div class="d-flex justify-content-between gap-2">
+          <h4 class="mb-1">{{ app.name }}</h4>
+          <span class="badge text-bg-{{ 'success' if app.status == 'Running' else ('danger' if 'Failed' in app.status else 'warning') }}">{{ app.status }}</span>
+        </div>
+        <p class="text-muted mb-2">{{ app.namespace }} • {{ app.owner }}</p>
+        <div class="small mb-3">
+          <div><strong>Source:</strong> {{ app.source_type|upper }}</div>
+          <div><strong>Services:</strong> {{ app.services|length }}
+            <span class="text-muted">({{ app.services | map(attribute='name') | join(', ') }})</span>
+          </div>
+          <div><strong>Total replicas:</strong> {{ app.services | sum(attribute='replicas') }}</div>
+          {% if app.services %}
+          <div><strong>Images:</strong>
+            {% for svc in app.services[:2] %}
+              <code>{{ svc.image }}</code>{% if not loop.last %}, {% endif %}
+            {% endfor %}
+            {% if app.services|length > 2 %}<span class="text-muted">…+{{ app.services|length - 2 }} more</span>{% endif %}
+          </div>
+          {% endif %}
+          <div><strong>URL:</strong> {% if app.url %}<a href="{{ app.url }}" target="_blank" rel="noopener">{{ app.url }}</a>{% else %}<span class="text-muted">Chưa deploy</span>{% endif %}</div>
+        </div>
+        <div class="d-flex flex-wrap gap-2">
+          <a class="btn btn-outline-primary btn-sm" href="{{ url_for('ui.application_detail', application_id=app.id) }}">Chi tiết</a>
+          {% if has_project_permission('deployment:execute') %}<form method="post" action="{{ url_for('ui.application_deploy', application_id=app.id) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button class="btn btn-primary btn-sm" type="submit">Deploy</button>
+          </form>{% endif %}
+          <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('ui.application_logs', application_id=app.id) }}">Logs</a>
+          {% if has_project_permission('application:delete') %}<form method="post" action="{{ url_for('ui.application_delete', application_id=app.id) }}" onsubmit="return confirm('Xóa application {{ app.name }}? Hành động này sẽ xóa namespace K8s và toàn bộ dữ liệu liên quan.');">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button class="btn btn-outline-danger btn-sm" type="submit">Xóa</button>
+          </form>{% endif %}
+        </div>
+      </div>
+    </div>
+  </div>
+  {% else %}
+  <div class="col-12">
+    <div class="card soft-card">
+      <div class="card-body text-center text-muted py-5">
+        Chưa có application. Bấm “+ Tạo application” để thêm Docker image hoặc GitHub source.
+      </div>
+    </div>
+  </div>
+  {% endfor %}
+</div>
 {% endblock %}
