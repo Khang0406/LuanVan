@@ -777,9 +777,10 @@ spec:
             ingress_host = ingress.get("host", "")
             ingress_path = ingress.get("path", "/")
             ingress_tls = ingress.get("tls", False)
+            cluster_issuer = ingress.get("cluster_issuer", "letsencrypt-prod")
             tls_yaml = ""
             if ingress_tls:
-                tls_secret = ingress.get("tls_secret", f"{application['id']}-tls")
+                tls_secret = ingress.get("tls_secret", f"{app_name}-tls")
                 tls_yaml = f"""
   tls:
     - hosts:
@@ -787,6 +788,14 @@ spec:
       secretName: {tls_secret}"""
 
             path_type = ingress.get("path_type", "Prefix")
+            annotations = (
+                "\n  annotations:\n"
+                "    traefik.ingress.kubernetes.io/router.entrypoints: web,websecure\n"
+                f"    cert-manager.io/cluster-issuer: {cluster_issuer}"
+                if ingress_tls
+                else "\n  annotations:\n"
+                "    traefik.ingress.kubernetes.io/router.entrypoints: web"
+            )
             documents.append(
                 f"""apiVersion: networking.k8s.io/v1
 kind: Ingress
@@ -796,8 +805,9 @@ metadata:
   labels:
     app.kubernetes.io/name: {app_name}
     app.kubernetes.io/part-of: {application["id"]}
-    managed-by: luanvan-platform
+    managed-by: luanvan-platform{annotations}
 spec:{tls_yaml}
+  ingressClassName: traefik
   rules:
     - host: {ingress_host}
       http:

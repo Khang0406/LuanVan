@@ -441,6 +441,35 @@ def validate_deployment(application: Mapping[str, Any]) -> dict[str, Any] | None
     }
 
 
+def validate_application_replacement(
+    current_application: Mapping[str, Any], proposed_application: Mapping[str, Any]
+) -> dict[str, Any] | None:
+    """Validate an in-place application configuration change under project lock."""
+    try:
+        project_id = int(current_application.get("project_id"))
+    except (TypeError, ValueError):
+        return None
+    project = _locked_project(project_id)
+    used = calculate_project_usage(project.id)
+    current = calculate_application_usage(current_application)
+    proposed = calculate_application_usage(proposed_application)
+    projected = {
+        key: used[key] - current[key] + proposed[key]
+        for key in USAGE_FIELDS
+    }
+    requested = {
+        key: max(0, proposed[key] - current[key])
+        for key in USAGE_FIELDS
+    }
+    _raise_first_exceeded(project, used, requested, projected)
+    return {
+        "used": used,
+        "requested": requested,
+        "projected": projected,
+        "limits": subscription_limits(project.subscription),
+    }
+
+
 def validate_scale(
     application: Mapping[str, Any], replicas: int, service_name: str = ""
 ) -> dict[str, Any] | None:

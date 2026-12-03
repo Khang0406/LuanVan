@@ -568,6 +568,9 @@ def application_detail(application_id):
         alert for alert in load_alerts()
         if alert.get("application_id") == application_id
     ]
+    from app.modules.networking.service import application_network_status
+
+    network_status = application_network_status(application)
     return render_template(
         "applications/detail.html",
         app=application,
@@ -583,6 +586,7 @@ def application_detail(application_id):
         registry_status=registry_status,
         application_metric=application_metric,
         application_alerts=application_alerts,
+        network_status=network_status,
         scale_events=load_scale_events(application_id)[:20],
     )
 
@@ -615,6 +619,49 @@ def application_deploy(application_id):
         record_audit("APPLICATION_DEPLOY", application["id"], "FAILED", str(exc))
         flash(f"Không thể khởi động deploy pipeline: {exc}", "danger")
     return redirect(url_for("ui.application_detail", application_id=application_id))
+
+
+@ui_bp.post("/applications/<application_id>/network")
+@login_required
+def application_network_update(application_id):
+    application = _get_authorized_application(application_id, APPLICATION_UPDATE)
+    service_name = request.form.get("service", "").strip()
+    hostname = request.form.get("hostname", "").strip()
+    path = request.form.get("path", "/").strip() or "/"
+    tls = request.form.get("tls") == "on"
+    automatic = request.form.get("automatic") == "on"
+    try:
+        from app.modules.networking.service import configure_service_route
+
+        configure_service_route(
+            application, service_name, hostname, path, tls, automatic=automatic
+        )
+        action = "cập nhật" if hostname else "gỡ"
+        record_audit(
+            "APPLICATION_ROUTE_UPDATE",
+            application_id,
+            "SUCCESS",
+            f"Đã {action} public route cho service {service_name}.",
+            metadata={
+                "service": service_name,
+                "hostname": hostname,
+                "path": path,
+                "automatic": automatic,
+            },
+        )
+        flash(
+            "Đã lưu cấu hình route. Hãy chạy Deploy / Apply để đồng bộ lên Traefik.",
+            "success",
+        )
+    except (QuotaExceeded, ValueError) as exc:
+        from app.db import db
+
+        db.session.rollback()
+        record_audit(
+            "APPLICATION_ROUTE_UPDATE", application_id, "FAILED", str(exc)
+        )
+        flash(str(exc), "danger")
+    return redirect(url_for("ui.application_detail", application_id=application_id) + "#services")
 
 
 @ui_bp.route("/applications/<application_id>/deployments/<deployment_id>")

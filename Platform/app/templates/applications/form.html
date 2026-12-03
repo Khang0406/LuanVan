@@ -269,6 +269,10 @@
              data-workload-types="{{ form.getlist('service_workload_types')|join('|||') }}"
              data-runtime-profiles="{{ form.getlist('service_runtime_profiles')|join('|||') }}"
              data-database-bindings="{{ form.getlist('service_database_bindings')|join('|||') }}"
+             data-ingress-hosts="{{ form.getlist('service_ingress_hosts')|join('|||') }}"
+             data-ingress-paths="{{ form.getlist('service_ingress_paths')|join('|||') }}"
+             data-ingress-tls="{{ form.getlist('service_ingress_tls')|join('|||') }}"
+             data-auto-routes="{{ form.getlist('service_auto_routes')|join('|||') }}"
              data-build-contexts="{{ form.getlist('service_build_contexts')|join('|||') }}"
              data-dockerfiles="{{ form.getlist('service_dockerfile_paths')|join('|||') }}"></div>
         {% endif %}
@@ -333,28 +337,28 @@
                   <label class="form-label">Replicas</label>
                   <input class="form-control service-replicas" type="number" min="1" name="service_replicas" value="1">
                 </div>
-                <div class="col-md-3">
-                  <label class="form-label">Service type</label>
-                  <select class="form-select service-type" name="service_types">
-                    <option value="NodePort">NodePort</option>
-                    <option value="ClusterIP">ClusterIP</option>
-                    <option value="LoadBalancer">LoadBalancer</option>
-                  </select>
-                </div>
-                <div class="col-md-3">
-                  <label class="form-label">NodePort</label>
-                  <input class="form-control service-node-port" name="service_node_ports" placeholder="30080">
-                </div>
+                <input class="service-type" type="hidden" name="service_types" value="ClusterIP">
+                <input class="service-node-port" type="hidden" name="service_node_ports" value="">
                 <div class="col-md-3">
                   <label class="form-label">Args (cách dấu phẩy)</label>
                   <input class="form-control service-args" name="service_args" placeholder="--config,prod.yml">
                 </div>
-                <div class="col-md-3">
-                  <label class="form-label">Phạm vi truy cập</label>
-                  <select class="form-select service-public" name="service_publics">
-                    <option value="on">Public</option>
-                    <option value="off">Internal</option>
-                  </select>
+                <input class="service-public" type="hidden" name="service_publics" value="on">
+                <input class="service-auto-route" type="hidden" name="service_auto_routes" value="on">
+                <input class="service-ingress-tls" type="hidden" name="service_ingress_tls" value="on">
+                <input class="service-ingress-path" type="hidden" name="service_ingress_paths" value="/">
+                <div class="col-12 service-web-access">
+                  <div class="alert alert-success py-2 mb-2 small">
+                    Khi deploy, hệ thống tự tạo URL HTTPS và chứng chỉ TLS cho web service này.
+                  </div>
+                  <details>
+                    <summary class="small text-primary">Custom domain (không bắt buộc)</summary>
+                    <div class="mt-2">
+                      <label class="form-label">Tên miền riêng</label>
+                      <input class="form-control service-ingress-host" name="service_ingress_hosts" placeholder="app.tenmiencuaban.com">
+                      <div class="form-text">Chỉ nhập domain bạn sở hữu và đã trỏ DNS về IP cluster. Để trống để dùng URL HTTPS tự động.</div>
+                    </div>
+                  </details>
                 </div>
                 <div class="col-12">
                   <label class="form-label">Environment variables</label>
@@ -427,10 +431,25 @@
     if (data.type) block.querySelector('.service-type').value = data.type;
     block.querySelector('.service-node-port').value = data.nodePort || '';
     block.querySelector('.service-public').value = data.public !== false ? 'on' : 'off';
+    block.querySelector('.service-ingress-host').value = data.ingressHost || '';
+    block.querySelector('.service-ingress-path').value = data.ingressPath || '/';
+    block.querySelector('.service-ingress-tls').value = data.ingressTls === false ? 'off' : 'on';
+    block.querySelector('.service-auto-route').value = data.autoRoute === false ? 'off' : 'on';
     block.querySelector('.service-env').value = data.env || '';
     block.querySelectorAll('.github-only-service').forEach(el => {
       el.style.display = sourceSelect && sourceSelect.value === 'github' ? 'block' : 'none';
     });
+    const workloadSelect = block.querySelector('.service-workload-type');
+    const syncExposure = () => {
+      const isWeb = workloadSelect.value === 'web';
+      block.querySelector('.service-public').value = isWeb ? 'on' : 'off';
+      block.querySelector('.service-auto-route').value = isWeb ? 'on' : 'off';
+      block.querySelector('.service-ingress-tls').value = isWeb ? 'on' : 'off';
+      block.querySelector('.service-ingress-host').readOnly = !isWeb;
+      block.querySelector('.service-web-access').style.display = isWeb ? 'block' : 'none';
+    };
+    workloadSelect.addEventListener('change', syncExposure);
+    syncExposure();
     block.querySelector('.remove-service-btn').addEventListener('click', function () {
       if (container.querySelectorAll('.service-block').length > 1) { block.remove(); }
     });
@@ -438,7 +457,7 @@
   }
 
   function addService(data) {
-    container.appendChild(createServiceBlock(data || { name: '', image: '', command: '', port: 80, replicas: 1, type: 'NodePort', nodePort: '', args: '', public: true, env: '' }));
+    container.appendChild(createServiceBlock(data || { name: '', image: '', command: '', port: 80, replicas: 1, type: 'ClusterIP', nodePort: '', args: '', public: true, autoRoute: true, env: '' }));
   }
 
   const prefillEl = document.getElementById('prefill-data');
@@ -457,25 +476,32 @@
     const workloadTypes = (prefillEl.getAttribute('data-workload-types') || '').split('|||');
     const runtimeProfiles = (prefillEl.getAttribute('data-runtime-profiles') || '').split('|||');
     const databaseBindings = (prefillEl.getAttribute('data-database-bindings') || '').split('|||');
+    const ingressHosts = (prefillEl.getAttribute('data-ingress-hosts') || '').split('|||');
+    const ingressPaths = (prefillEl.getAttribute('data-ingress-paths') || '').split('|||');
+    const ingressTls = (prefillEl.getAttribute('data-ingress-tls') || '').split('|||');
+    const autoRoutes = (prefillEl.getAttribute('data-auto-routes') || '').split('|||');
     const buildContexts = (prefillEl.getAttribute('data-build-contexts') || '').split('|||');
     const dockerfiles = (prefillEl.getAttribute('data-dockerfiles') || '').split('|||');
     for (let i = 0; i < names.length; i++) {
       addService({
         name: names[i] || '', image: images[i] || '', command: commands[i] || '',
-        port: ports[i] || 80, replicas: replicasList[i] || 1, type: types[i] || 'NodePort',
+        port: ports[i] || 80, replicas: replicasList[i] || 1, type: types[i] || 'ClusterIP',
         nodePort: nodePorts[i] || '', args: argsList[i] || '',
         public: publics[i] !== 'off', env: envs[i] || '',
         workloadType: workloadTypes[i] || 'web', buildContext: buildContexts[i] || '.',
         runtimeProfile: runtimeProfiles[i] || 'auto',
         databaseBinding: databaseBindings[i] === 'on',
+        ingressHost: ingressHosts[i] || '', ingressPath: ingressPaths[i] || '/',
+        ingressTls: ingressTls[i] !== 'off',
+        autoRoute: autoRoutes[i] !== 'off',
         dockerfile: dockerfiles[i] || 'Dockerfile',
       });
     }
   } else {
-    addService({ name: 'web', port: 80, replicas: 1, type: 'NodePort', public: true });
+    addService({ name: 'web', port: 80, replicas: 1, type: 'ClusterIP', public: true, autoRoute: true });
   }
 
-  addBtn.addEventListener('click', () => addService({ port: 80, replicas: 1, type: 'NodePort', public: true }));
+  addBtn.addEventListener('click', () => addService({ port: 80, replicas: 1, type: 'ClusterIP', public: true, autoRoute: true }));
 
   const analyzeButton = document.getElementById('analyze-repository-btn');
   const analysisResult = document.getElementById('repository-analysis-result');
@@ -520,8 +546,9 @@
             image: service.image || '',
             port: service.port || 80,
             replicas: 1,
-            type: service.public ? 'NodePort' : 'ClusterIP',
-            public: Boolean(service.public),
+            type: 'ClusterIP',
+            public: service.workload_type !== 'worker',
+            autoRoute: service.workload_type !== 'worker',
             workloadType: service.workload_type || 'web',
             runtimeProfile: service.runtime_profile || analysis.profile || 'auto',
             buildContext: service.build_context || '.',

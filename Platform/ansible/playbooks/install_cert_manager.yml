@@ -1,0 +1,90 @@
+---
+- name: Install cert-manager and Let's Encrypt issuers on K3s
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    cert_manager_version: "v1.21.3"
+    acme_email: "{{ lookup('env', 'ACME_EMAIL') | default(lookup('env', 'SMTP_FROM'), true) }}"
+  tasks:
+    - name: Require an ACME contact email
+      ansible.builtin.assert:
+        that:
+          - acme_email | length > 3
+          - "'@' in acme_email"
+        fail_msg: Set ACME_EMAIL (or SMTP_FROM) before installing ClusterIssuers.
+
+    - name: Install pinned cert-manager release including CRDs
+      ansible.builtin.command:
+        argv:
+          - kubectl
+          - apply
+          - -f
+          - "https://github.com/cert-manager/cert-manager/releases/download/{{ cert_manager_version }}/cert-manager.yaml"
+      register: cert_manager_apply
+      changed_when: "'created' in cert_manager_apply.stdout or 'configured' in cert_manager_apply.stdout"
+
+    - name: Wait for cert-manager controller
+      ansible.builtin.command:
+        argv: [kubectl, rollout, status, deployment/cert-manager, -n, cert-manager, --timeout=180s]
+      changed_when: false
+
+    - name: Wait for cert-manager webhook
+      ansible.builtin.command:
+        argv: [kubectl, rollout, status, deployment/cert-manager-webhook, -n, cert-manager, --timeout=180s]
+      changed_when: false
+
+    - name: Wait for cert-manager cainjector
+      ansible.builtin.command:
+        argv: [kubectl, rollout, status, deployment/cert-manager-cainjector, -n, cert-manager, --timeout=180s]
+      changed_when: false
+
+    - name: Configure Let's Encrypt staging and production ClusterIssuers
+      ansible.builtin.command:
+        argv: [kubectl, apply, -f, -]
+        stdin: |
+          apiVersion: cert-manager.io/v1
+          kind: ClusterIssuer
+          metadata:
+            name: letsencrypt-staging
+            labels:
+              managed-by: luanvan-platform
+          spec:
+            acme:
+              email: {{ acme_email }}
+              server: https://acme-staging-v02.api.letsencrypt.org/directory
+              privateKeySecretRef:
+                name: letsencrypt-staging-account-key
+              solvers:
+                - http01:
+                    ingress:
+                      ingressClassName: traefik
+          ---
+          apiVersion: cert-manager.io/v1
+          kind: ClusterIssuer
+          metadata:
+            name: letsencrypt-prod
+            labels:
+              managed-by: luanvan-platform
+          spec:
+            acme:
+              email: {{ acme_email }}
+              server: https://acme-v02.api.letsencrypt.org/directory
+              privateKeySecretRef:
+                name: letsencrypt-prod-account-key
+              solvers:
+                - http01:
+                    ingress:
+                      ingressClassName: traefik
+      register: issuer_apply
+      changed_when: "'created' in issuer_apply.stdout or 'configured' in issuer_apply.stdout"
+
+    - name: Show installation status
+      ansible.builtin.command:
+        argv: [kubectl, get, pods, -n, cert-manager]
+      register: cert_manager_status
+      changed_when: false
+
+    - name: Print installation status
+      ansible.builtin.debug:
+        var: cert_manager_status.stdout_lines

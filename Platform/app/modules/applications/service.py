@@ -1,3 +1,4 @@
+import os
 import re
 from datetime import datetime
 from pathlib import Path
@@ -225,6 +226,7 @@ def _parse_services_from_form(form: dict[str, Any]) -> list[dict[str, Any]]:
 
     Fallback: nếu không có service_names[] thì parse single-service cũ.
     """
+    application_id = slugify(form.get("name", ""))
     names = form.getlist("service_names")
     if not names:
         # fallback single-service form cũ
@@ -271,6 +273,10 @@ def _parse_services_from_form(form: dict[str, Any]) -> list[dict[str, Any]]:
     workload_types = form.getlist("service_workload_types")
     runtime_profiles = form.getlist("service_runtime_profiles")
     database_bindings = form.getlist("service_database_bindings")
+    ingress_hosts = form.getlist("service_ingress_hosts")
+    ingress_paths = form.getlist("service_ingress_paths")
+    ingress_tls_values = form.getlist("service_ingress_tls")
+    auto_route_values = form.getlist("service_auto_routes")
     build_contexts = form.getlist("service_build_contexts")
     dockerfile_paths = form.getlist("service_dockerfile_paths")
     runtime_profile = form.get("runtime_profile", "auto").strip().lower() or "auto"
@@ -289,7 +295,7 @@ def _parse_services_from_form(form: dict[str, Any]) -> list[dict[str, Any]]:
             image = default_img or f"{slugify(form.get('owner', '').strip())}/{slugify(form.get('name', '').strip())}:latest"
         port = _bounded_int(ports[i] if i < len(ports) else None, f"Service {i + 1} port", 80, 1, 65535)
         replicas = _bounded_int(replicas_list[i] if i < len(replicas_list) else None, f"Service {i + 1} replicas", 1, 1, 100)
-        svc_type = types[i].strip() if i < len(types) and types[i] else "NodePort"
+        svc_type = types[i].strip() if i < len(types) and types[i] else "ClusterIP"
         node_port = node_ports[i].strip() if i < len(node_ports) else ""
         env_raw = envs[i].strip() if i < len(envs) else ""
         workload_type = (
@@ -316,9 +322,56 @@ def _parse_services_from_form(form: dict[str, Any]) -> list[dict[str, Any]]:
             if i < len(dockerfile_paths) and dockerfile_paths[i].strip()
             else form.get("dockerfile_path", "Dockerfile").strip() or "Dockerfile"
         )
+        ingress_host = (
+            ingress_hosts[i].strip() if i < len(ingress_hosts) else ""
+        )
+        ingress_path = (
+            ingress_paths[i].strip() if i < len(ingress_paths) else "/"
+        )
+        ingress_tls = (
+            ingress_tls_values[i] != "off"
+            if i < len(ingress_tls_values)
+            else True
+        )
+        ingress = None
+        requested_public = (
+            workload_type == "web"
+            and (publics[i] == "on" if i < len(publics) else False)
+        )
+        automatic_route = (
+            i < len(auto_route_values) and auto_route_values[i] == "on"
+        )
+        if ingress_host or (requested_public and automatic_route):
+            from app.modules.networking.service import (
+                automatic_hostname,
+                build_ingress,
+                validate_custom_domain,
+            )
+
+            if ingress_host:
+                selected_hostname = validate_custom_domain(ingress_host)
+                route_mode = "custom"
+            else:
+                selected_hostname = automatic_hostname(application_id, name)
+                route_mode = "auto"
+            ingress = build_ingress(
+                selected_hostname,
+                ingress_path,
+                ingress_tls,
+                os.getenv("CERT_MANAGER_CLUSTER_ISSUER", "letsencrypt-prod"),
+                route_mode,
+            )
+            # Traefik reaches the Service inside the cluster; exposing a second
+            # NodePort is unnecessary and consumes an avoidable public port.
+            svc_type = "ClusterIP"
+            node_port = ""
         if workload_type == "worker":
             svc_type = "ClusterIP"
             node_port = ""
+            ingress = None
+        is_public = requested_public
+        if ingress:
+            is_public = True
         services.append({
             "name": name,
             "image": image,
@@ -326,7 +379,7 @@ def _parse_services_from_form(form: dict[str, Any]) -> list[dict[str, Any]]:
             "replicas": replicas,
             "service_type": svc_type,
             "node_port": node_port,
-            "public": workload_type == "web" and (publics[i] == "on" if i < len(publics) else True),
+            "public": is_public,
             "workload_type": workload_type,
             "runtime_profile": service_runtime_profile,
             "build_context": build_context,
@@ -345,6 +398,7 @@ def _parse_services_from_form(form: dict[str, Any]) -> list[dict[str, Any]]:
             "max_replicas": _bounded_int(form.get("max_replicas"), "Max replicas", max(replicas, 5), 1, 100),
             "autoscaling": form.get("autoscaling") == "on",
             "cpu_threshold": _bounded_int(form.get("cpu_threshold"), "CPU threshold", 50, 1, 100),
+            **({"ingress": ingress} if ingress else {}),
         })
 
     return services
@@ -612,6 +666,9 @@ def create_application(
             from app.modules.quotas.service import validate_application_creation
 
             validate_application_creation(int(project_id), application)
+            from app.modules.networking.service import reserve_application_routes
+
+            reserve_application_routes(int(project_id), application_id, services)
 
         # The first lookup happened before the project lock. Reload after the
         # lock so a request that waited for another create cannot overwrite the
@@ -777,6 +834,15 @@ def delete_application(application_id: str) -> bool:
     # Xóa khỏi applications.json
     applications = [a for a in applications if a["id"] != application_id]
     save_applications(applications)
+
+    try:
+        from app.modules.networking.service import release_application_routes
+
+        release_application_routes(application_id)
+    except Exception:
+        from app.db import db
+
+        db.session.rollback()
 
     # Xóa build artifacts nếu có
     builds_dir = DATA_DIR / "builds"

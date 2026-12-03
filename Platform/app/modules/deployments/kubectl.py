@@ -790,6 +790,11 @@ def _get_node_ip() -> str:
 def discover_application_url(application: dict[str, Any]) -> str:
     namespace = application["namespace"]
     for service in application.get("services", []):
+        ingress_config = service.get("ingress")
+        if isinstance(ingress_config, dict) and ingress_config.get("host"):
+            scheme = "https" if ingress_config.get("tls") else "http"
+            path = str(ingress_config.get("path", "/"))
+            return f"{scheme}://{ingress_config['host']}{path}"
         service_name = f"{application['id']}-{service['name']}"
         success, output = run_kubectl(["get", "svc", service_name, "-n", namespace, "-o", "json"], timeout=20)
         if not success:

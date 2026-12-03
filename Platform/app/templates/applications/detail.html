@@ -247,7 +247,39 @@
           </div>
           {% endif %}
           {% if service.get('ingress') %}
-          <div class="mt-1"><span class="badge text-bg-primary">Ingress: {{ service.ingress.host }}{{ service.ingress.path }}</span>{% if service.ingress.tls %} <span class="badge text-bg-success">TLS</span>{% endif %}</div>
+          {% set route_status = network_status.get(service.name, {}) %}
+          <div class="mt-2 p-2 border rounded bg-light">
+            <div><strong>Public route:</strong> <a href="{{ route_status.get('url') }}" target="_blank" rel="noopener">{{ route_status.get('url') }}</a></div>
+            <div class="mt-1 d-flex flex-wrap gap-1">
+              <span class="badge text-bg-{{ 'success' if route_status.get('ingress') == 'Ready' else 'warning' }}">Ingress {{ route_status.get('ingress', 'Pending') }}</span>
+              <span class="badge text-bg-{{ 'success' if route_status.get('certificate') == 'Ready' else ('secondary' if route_status.get('certificate') == 'Disabled' else 'warning') }}">TLS {{ route_status.get('certificate', 'Pending') }}</span>
+              <span class="badge text-bg-{{ 'success' if route_status.get('dns') == 'Ready' else ('danger' if route_status.get('dns') == 'Mismatch' else 'warning') }}">DNS {{ route_status.get('dns', 'Pending') }}</span>
+            </div>
+            {% if route_status.get('dns_addresses') %}<div class="text-muted mt-1">DNS: {{ route_status.dns_addresses|join(', ') }}</div>{% endif %}
+            {% if route_status.get('message') %}<div class="text-warning mt-1">{{ route_status.message }}</div>{% endif %}
+          </div>
+          {% endif %}
+          {% if has_project_permission('application:update') and service.workload_type|default('web', true) == 'web' %}
+          <details class="mt-2">
+            <summary class="small text-primary">Cấu hình public domain</summary>
+            <form method="post" action="{{ url_for('ui.application_network_update', application_id=app.id) }}" class="row g-2 mt-1">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <input type="hidden" name="service" value="{{ service.name }}">
+              {% set ingress_mode = service.get('ingress', {}).get('mode', 'custom') %}
+              <div class="col-md-5"><input class="form-control form-control-sm" name="hostname" value="{{ '' if ingress_mode == 'auto' else service.get('ingress', {}).get('host', '') }}" placeholder="Để trống nếu dùng URL tự động"></div>
+              <div class="col-md-3"><input class="form-control form-control-sm" name="path" value="{{ service.get('ingress', {}).get('path', '/') }}" placeholder="/"></div>
+              <div class="col-md-2 form-check pt-1">
+                <input class="form-check-input" type="checkbox" name="tls" id="tls-{{ service.name }}" {{ 'checked' if service.get('ingress', {}).get('tls', true) else '' }}>
+                <label class="form-check-label small" for="tls-{{ service.name }}">HTTPS</label>
+              </div>
+              <div class="col-md-2"><button class="btn btn-outline-primary btn-sm w-100" type="submit">Lưu</button></div>
+              <div class="col-12 form-check">
+                <input class="form-check-input" type="checkbox" name="automatic" id="automatic-{{ service.name }}" {{ 'checked' if ingress_mode == 'auto' or not service.get('ingress') else '' }}>
+                <label class="form-check-label small" for="automatic-{{ service.name }}">Tự tạo URL từ IP cluster (khuyên dùng)</label>
+              </div>
+              <div class="col-12 form-text">Bật URL tự động thì không cần nhập hostname. Nếu tắt, custom domain phải thuộc quyền quản lý của bạn và DNS phải trỏ về External IP cluster.</div>
+            </form>
+          </details>
           {% endif %}
           {% if has_project_permission('service:scale') %}
           <div class="mt-3 pt-3 border-top">
