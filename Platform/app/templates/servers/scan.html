@@ -1,5 +1,5 @@
 {% extends 'base.html' %}{% block content %}
-<h1>🔍 Quét dãy mạng</h1>
+<h1>Quét dãy mạng</h1>
 <p class="text-muted">Tự động tìm server trong dãy IP.</p>
 
 <form method="POST" class="row g-3 mb-4">
@@ -7,8 +7,8 @@
   <div class="col-md-3">
     <label class="form-label">Chế độ quét</label>
     <select name="mode" class="form-select" onchange="document.querySelectorAll('.ssh-field').forEach(e=>e.style.display=this.value==='ssh'?'':'none')">
-      <option value="ssh" {% if mode=='ssh' %}selected{% endif %}>🔑 SSH (lấy hostname + role)</option>
-      <option value="ping" {% if mode=='ping' %}selected{% endif %}>📡 Ping (chỉ phát hiện máy sống)</option>
+      <option value="ssh" {% if mode=='ssh' %}selected{% endif %}>SSH (lấy hostname + role)</option>
+      <option value="ping" {% if mode=='ping' %}selected{% endif %}>Ping (chỉ phát hiện máy sống)</option>
     </select>
   </div>
   <div class="col-md-3">
@@ -29,7 +29,7 @@
     <input name="ssh_key_path" class="form-control" value="{{ ssh_key }}" placeholder="~/.ssh/id_ed25519">
   </div>
   <div class="col-md-2 d-flex align-items-end">
-    <button class="btn btn-primary w-100">🔍 Quét</button>
+    <button class="btn btn-primary w-100">Quét</button>
   </div>
 </form>
 
@@ -69,7 +69,7 @@
       </table>
 
       {% if mode == 'ssh' %}
-      <button class="btn btn-success">✅ Thêm server đã chọn</button>
+      <button class="btn btn-success">Thêm server đã chọn</button>
       {% else %}
       <div class="alert alert-info mb-0">Chế độ Ping chỉ phát hiện máy sống. Chuyển sang chế độ SSH để thêm vào hệ thống.</div>
       {% endif %}

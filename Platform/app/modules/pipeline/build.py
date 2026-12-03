@@ -1086,7 +1086,7 @@ def build_from_github(
         for rule_id, rule_issues in by_rule.items():
             for iss in rule_issues:
                 warning_lines.append(
-                    f"⚠ [{iss['file']}:{iss['line']}] {iss['message']}\n"
+                    f"WARNING [{iss['file']}:{iss['line']}] {iss['message']}\n"
                     f"   Code: {iss['snippet']}\n"
                     f"   → {iss['suggestion']}"
                 )

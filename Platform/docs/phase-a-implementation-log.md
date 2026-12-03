@@ -1,5 +1,38 @@
 # Phase A — Nhật ký triển khai (Implementation Log)
 
+## Chuẩn hóa giao diện không dùng icon trang trí (2026-12-02)
+
+- Loại bỏ emoji khỏi tiêu đề, nút và trạng thái tại Monitoring, Pipeline,
+  Application và trang quét server để giao diện đồng nhất, phù hợp trình bày
+  học thuật hơn.
+- Giữ lại bộ SVG thống kê ở Dashboard và icon của Server Inventory vì đây là
+  thành phần thuộc thiết kế card nhất quán, không phải emoji chèn vào nội dung.
+- Thay biểu tượng restart/cảnh báo bằng nhãn chữ; thông báo backend và nội dung
+  pipeline không còn chèn emoji vào log.
+- Parse toàn bộ Jinja template, compile Python và `git diff --check` đều đạt;
+  regression liên quan Monitoring, Grafana, RBAC, quota và scale: **42/42 OK**.
+
+## Scale application theo service (2026-12-02)
+
+- Hoàn thiện điều khiển scale trong trang chi tiết application: từng service có
+  nút scale up, scale down và nhập trực tiếp số replica; giao diện hiển thị cả
+  replica cấu hình lẫn `ready/desired` lấy từ Kubernetes.
+- Thay luồng scale đồng loạt bằng khả năng chọn đúng service/Deployment; vẫn giữ
+  tương thích với lời gọi scale application cũ.
+- Quota validation chỉ tính CPU, RAM và pod chênh lệch của service được chọn;
+  scale up bị chặn khi vượt quota hoặc `max_replicas`, scale down tiếp tục được
+  ưu tiên khi project đang vượt hạn mức.
+- Thêm REST API `POST /api/v1/applications/<id>/scale`, dùng chung RBAC
+  `service:scale`, quota service và Kubernetes implementation với Web UI.
+- Chặn manual scaling khi service đang bật HPA để tránh HPA ghi đè replica vừa
+  đặt; managed database không được đưa vào luồng scale Deployment.
+- Chỉ ghi replica mới khi Kubernetes chấp nhận; Job Log, Activity Log và Audit
+  Log đều lưu service cùng replica yêu cầu.
+- Bổ sung kiểm thử scale riêng service, quota projected usage, Web/API và xung
+  đột HPA. Targeted regression: **30/30 OK**. Full regression:
+  **243/243 OK**, 7 PostgreSQL integration test skip đúng thiết kế.
+- Tài liệu chi tiết: `docs/application-scaling.md`.
+
 ## PostgreSQL Infrastructure Inventory + K3s GCP (2026-12-01)
 
 - Revision `0010_infrastructure_inventory` tạo hai bảng

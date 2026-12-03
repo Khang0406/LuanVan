@@ -182,7 +182,8 @@ def _add_usage(target: dict[str, int], addition: Mapping[str, int]) -> None:
 
 
 def calculate_application_usage(
-    application: Mapping[str, Any], *, replicas_override: int | None = None
+    application: Mapping[str, Any], *, replicas_override: int | None = None,
+    service_replicas_override: Mapping[str, int] | None = None,
 ) -> dict[str, int]:
     usage = empty_usage()
     usage["max_applications"] = 1
@@ -194,11 +195,19 @@ def calculate_application_usage(
     for index, service in enumerate(services):
         if not isinstance(service, Mapping):
             raise QuotaConfigurationError("Cấu hình service không hợp lệ.")
-        replicas = (
-            replicas_override
-            if replicas_override is not None
-            else _non_negative_int(service.get("replicas"), f"Replicas service {index + 1}", 1)
-        )
+        service_name = str(service.get("name", ""))
+        if service_replicas_override and service_name in service_replicas_override:
+            replicas = _non_negative_int(
+                service_replicas_override[service_name],
+                f"Replicas service {service_name or index + 1}",
+                1,
+            )
+        else:
+            replicas = (
+                replicas_override
+                if replicas_override is not None
+                else _non_negative_int(service.get("replicas"), f"Replicas service {index + 1}", 1)
+            )
         _add_usage(usage, _service_usage(service, replicas))
         storage = service.get("storage", [])
         if not isinstance(storage, list):
@@ -433,17 +442,28 @@ def validate_deployment(application: Mapping[str, Any]) -> dict[str, Any] | None
 
 
 def validate_scale(
-    application: Mapping[str, Any], replicas: int
+    application: Mapping[str, Any], replicas: int, service_name: str = ""
 ) -> dict[str, Any] | None:
     try:
         project_id = int(application.get("project_id"))
     except (TypeError, ValueError):
         return None
     project = _locked_project(project_id)
+    services = application.get("services", [])
+    if service_name and not any(
+        str(service.get("name", "")) == service_name
+        for service in services
+        if isinstance(service, Mapping)
+    ):
+        raise QuotaConfigurationError(
+            f"Service '{service_name}' không tồn tại trong application."
+        )
     used = calculate_project_usage(project.id)
     current_application = calculate_application_usage(application)
     proposed_application = calculate_application_usage(
-        application, replicas_override=replicas
+        application,
+        replicas_override=None if service_name else replicas,
+        service_replicas_override={service_name: replicas} if service_name else None,
     )
     requested = {
         key: proposed_application[key] - current_application[key]
@@ -465,7 +485,9 @@ def validate_scale(
             "scale_down": True,
         }
 
-    for service in application.get("services", []):
+    for service in services:
+        if service_name and str(service.get("name", "")) != service_name:
+            continue
         current_replicas = _non_negative_int(
             service.get("replicas"), f"Replicas service {service.get('name', '')}", 1
         )
@@ -493,4 +515,5 @@ def validate_scale(
         "projected": projected,
         "limits": subscription_limits(project.subscription),
         "scale_down": False,
+        "service": service_name or None,
     }

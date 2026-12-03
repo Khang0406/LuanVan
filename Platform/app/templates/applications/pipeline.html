@@ -5,10 +5,10 @@
     <p class="text-muted mb-0">Tất cả các lần chạy pipeline CI/CD</p>
   </div>
   <div class="d-flex gap-2">
-    <a class="btn btn-outline-secondary" href="{{ url_for('ui.application_detail', application_id=app.id) }}">← Back to Application</a>
+    <a class="btn btn-outline-secondary" href="{{ url_for('ui.application_detail', application_id=app.id) }}">Back to Application</a>
     {% if has_project_permission('deployment:execute') %}<form method="post" action="{{ url_for('ui.application_pipeline_trigger', application_id=app.id) }}">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      <button class="btn btn-success" type="submit">🚀 Run Pipeline</button>
+      <button class="btn btn-success" type="submit">Run Pipeline</button>
     </form>{% endif %}
   </div>
 </div>

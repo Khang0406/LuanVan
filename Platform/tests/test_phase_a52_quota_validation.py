@@ -205,6 +205,23 @@ class QuotaValidationTests(unittest.TestCase):
             self.assertEqual(details["projected"], 12)
             self.assertEqual(details["limit"], 10)
 
+    def test_scale_one_service_only_projects_that_service_resources(self):
+        from app.modules.quotas.service import validate_scale
+
+        application = self._application(
+            replicas=2, service_count=2, max_replicas=10
+        )
+        self._save([application])
+        with self.app.app_context():
+            decision = validate_scale(
+                application, 3, service_name="service-0"
+            )
+
+        self.assertEqual(decision["used"]["max_replicas"], 4)
+        self.assertEqual(decision["requested"]["max_replicas"], 1)
+        self.assertEqual(decision["projected"]["max_replicas"], 5)
+        self.assertEqual(decision["service"], "service-0")
+
     def test_service_max_replicas_is_enforced(self):
         from app.modules.quotas.service import QuotaExceeded, validate_scale
 
@@ -262,6 +279,48 @@ class QuotaValidationTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 302)
         kubernetes_scale.assert_not_called()
+
+    def test_web_and_api_scale_selected_service(self):
+        application = self._application(
+            replicas=1, service_count=2, max_replicas=10
+        )
+        self._save([application])
+        client = self.app.test_client()
+        with client.session_transaction() as session:
+            session["_user_id"] = self.owner_session
+            session["_fresh"] = True
+            session["active_project_id"] = self.project_id
+        client.get(f"/projects/{self.project_id}/subscription")
+        with client.session_transaction() as session:
+            csrf_token = session["_csrf_token"]
+
+        with patch(
+            "app.ui.routes.scale_application", return_value=(True, "scaled")
+        ) as web_scale:
+            response = client.post(
+                f"/applications/{application['id']}/scale",
+                data={
+                    "csrf_token": csrf_token,
+                    "service": "service-1",
+                    "replicas": "2",
+                },
+            )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(web_scale.call_args.args[1], 2)
+        self.assertEqual(web_scale.call_args.kwargs["service_name"], "service-1")
+
+        with patch(
+            "app.modules.deployments.kubectl.scale_application",
+            return_value=(True, "scaled"),
+        ) as api_scale:
+            response = client.post(
+                f"/api/v1/applications/{application['id']}/scale",
+                json={"service": "service-0", "replicas": 2},
+                headers={"X-CSRF-Token": csrf_token},
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json()["data"]["service"], "service-0")
+        self.assertEqual(api_scale.call_args.kwargs["service_name"], "service-0")
 
     def test_api_returns_structured_quota_exceeded_error(self):
         application = self._application()

@@ -135,6 +135,53 @@ class DeploymentStateSafetyTests(unittest.TestCase):
         self.assertFalse(success)
         self.assertIn("không âm", message)
 
+    def test_scale_one_service_only_updates_selected_deployment(self):
+        from app.modules.deployments.kubectl import scale_application
+
+        application = {
+            "id": "scale-app",
+            "name": "Scale app",
+            "namespace": "scale-app",
+            "services": [
+                {"name": "web", "replicas": 1},
+                {"name": "worker", "replicas": 2},
+            ],
+        }
+        with patch(
+            "app.modules.deployments.kubectl.run_kubectl",
+            return_value=(True, "deployment.apps/scale-app-web scaled"),
+        ) as kubectl, patch(
+            "app.modules.deployments.kubectl.save_application"
+        ), patch("app.modules.deployments.kubectl.add_activity"):
+            success, output = scale_application(
+                application, 3, service_name="web"
+            )
+
+        self.assertTrue(success)
+        self.assertIn("web", output)
+        self.assertEqual(application["services"][0]["replicas"], 3)
+        self.assertEqual(application["services"][1]["replicas"], 2)
+        command = kubectl.call_args.args[0]
+        self.assertIn("deployment/scale-app-web", command)
+        self.assertNotIn("deployment/scale-app-worker", command)
+
+    def test_manual_scale_is_rejected_when_hpa_controls_service(self):
+        from app.modules.deployments.kubectl import scale_application
+
+        application = {
+            "id": "scale-app",
+            "namespace": "scale-app",
+            "services": [{"name": "web", "replicas": 2, "autoscaling": True}],
+        }
+        with patch("app.modules.deployments.kubectl.run_kubectl") as kubectl:
+            success, output = scale_application(
+                application, 3, service_name="web"
+            )
+
+        self.assertFalse(success)
+        self.assertIn("HPA", output)
+        kubectl.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

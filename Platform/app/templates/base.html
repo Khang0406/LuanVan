@@ -15,7 +15,7 @@
       <div><strong>CICT Platform</strong><small>Management Dashboard</small></div>
     </div>
     <input class="sidebar-toggle" type="checkbox" id="sidebar-toggle" aria-label="Mở menu điều hướng">
-    <label class="sidebar-toggle-label" for="sidebar-toggle">Menu <span aria-hidden="true">☰</span></label>
+    <label class="sidebar-toggle-label" for="sidebar-toggle">Mở menu</label>
     <nav class="nav flex-column gap-1" aria-label="Điều hướng chính">
       <a class="nav-link{{ ' active' if request.path == url_for('dashboard') else '' }}" href="{{ url_for('dashboard') }}">Dashboard</a>
       {% if current_user.is_authenticated and current_user.is_admin %}

@@ -347,6 +347,94 @@ def api_application(application_id):
     return _ok(application)
 
 
+@api_bp.post("/applications/<application_id>/scale")
+def api_scale_application(application_id):
+    """Scale one application service after RBAC and quota validation."""
+    _require_auth()
+    from app.db import db
+    from app.modules.applications.service import find_accessible_application
+    from app.modules.audit.service import record_audit
+    from app.modules.authorization.service import SERVICE_SCALE, has_permission
+    from app.modules.deployments.kubectl import scale_application
+    from app.modules.jobs.service import record_completed_job
+    from app.modules.quotas.service import (
+        QuotaConfigurationError,
+        QuotaExceeded,
+        validate_scale,
+    )
+
+    principal = _principal()
+    application = find_accessible_application(application_id, principal)
+    if not application:
+        return _error("APPLICATION_NOT_FOUND", "Application không tồn tại.", 404)
+    if not has_permission(
+        principal, SERVICE_SCALE, _application_project_id(application, principal)
+    ):
+        return _error("FORBIDDEN", "Thiếu permission service:scale.", 403)
+
+    payload = request.get_json(silent=True) or {}
+    service_name = str(payload.get("service", "")).strip()
+    replicas = payload.get("replicas")
+    if not service_name:
+        return _error("VALIDATION_ERROR", "Phải chọn service cần scale.", 400)
+    if isinstance(replicas, bool) or not isinstance(replicas, int):
+        return _error("VALIDATION_ERROR", "replicas phải là số nguyên.", 400)
+    max_replicas = int(current_app.config.get("SCALE_MAX_REPLICAS", 100))
+    if replicas < 0 or replicas > max_replicas:
+        return _error(
+            "VALIDATION_ERROR",
+            f"replicas phải nằm trong khoảng 0-{max_replicas}.",
+            400,
+        )
+
+    try:
+        decision = validate_scale(
+            application, replicas, service_name=service_name
+        )
+        success, output = scale_application(
+            application, replicas, service_name=service_name
+        )
+        db.session.commit()
+    except QuotaExceeded as exc:
+        db.session.rollback()
+        record_audit(
+            "APPLICATION_SCALE", application_id, "FAILED", str(exc),
+            user=principal,
+            metadata={**exc.details, "service": service_name, "replicas": replicas},
+        )
+        return _error(exc.code, str(exc), 409, exc.details)
+    except QuotaConfigurationError as exc:
+        db.session.rollback()
+        return _error("QUOTA_CONFIGURATION_ERROR", str(exc), 409)
+
+    record_completed_job(
+        "Kubectl", f"Scale {service_name} lên {replicas}",
+        application.get("name", application_id), success, output,
+        command=f"kubectl scale --replicas={replicas}",
+        actor=principal,
+        metadata={"application_id": application_id, "service": service_name},
+    )
+    record_audit(
+        "APPLICATION_SCALE", application_id,
+        "SUCCESS" if success else "FAILED", output[:500], user=principal,
+        metadata={"service": service_name, "replicas": replicas},
+    )
+    if not success:
+        return _error(
+            "KUBERNETES_SCALE_FAILED",
+            "Kubernetes không thể scale service.",
+            502,
+            {"service": service_name, "replicas": replicas, "output": output},
+        )
+    return _ok({
+        "application_id": application_id,
+        "service": service_name,
+        "replicas": replicas,
+        "scale_down": bool(decision and decision.get("scale_down")),
+        "output": output,
+    })
+
+
 @api_bp.post("/applications/<application_id>/pipeline")
 def api_trigger_pipeline(application_id):
     _require_auth()

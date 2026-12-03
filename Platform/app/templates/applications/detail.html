@@ -5,11 +5,11 @@
     <p class="text-muted mb-0">{{ app.description or 'Application được quản lý bởi Platform.' }}</p>
   </div>
   <div class="d-flex flex-wrap gap-2">
-    <a class="btn btn-outline-secondary" href="{{ url_for('ui.applications') }}">← Applications</a>
+    <a class="btn btn-outline-secondary" href="{{ url_for('ui.applications') }}">Applications</a>
     {% if has_project_permission('deployment:execute') %}
     <form method="post" action="{{ url_for('ui.application_pipeline_trigger', application_id=app.id) }}">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      <button class="btn btn-success" type="submit">🚀 Trigger Pipeline</button>
+      <button class="btn btn-success" type="submit">Trigger Pipeline</button>
     </form>
     <form method="post" action="{{ url_for('ui.application_deploy', application_id=app.id) }}">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -206,6 +206,8 @@
       <div class="card-body p-4">
         <h5 class="mb-3">Services</h5>
         {% for service in app.services %}
+        {% set workload_name = app.id ~ '-' ~ service.name %}
+        {% set workload_runtime = deployment_runtime.get(workload_name, {}) %}
         <div class="border rounded p-3 mb-3">
           <div class="d-flex justify-content-between">
             <strong>{{ service.name }}</strong>
@@ -217,7 +219,11 @@
           <div class="small mt-2">
             <div>Image: <code>{{ service.image }}</code></div>
             <div>Digest: <code>{{ service.image_digest or '-' }}</code></div>
-            <div>Port: {{ service.container_port }} | Replicas: {{ service.replicas }}</div>
+            <div>
+              Port: {{ service.container_port }} |
+              Cấu hình: <strong>{{ service.replicas }}</strong> replica |
+              Kubernetes: <strong>{{ workload_runtime.get('ready', 0) }}/{{ workload_runtime.get('desired', service.replicas) }}</strong> ready
+            </div>
             <div>Workload: {{ service.workload_type|default('web', true)|upper }}</div>
             <div>Database binding: {{ 'Có' if service.database_binding|default(false) else 'Không' }}</div>
             {% if app.source_type == 'github' %}<div>Build: <code>{{ service.build_context|default('.', true) }}</code> / <code>{{ service.dockerfile_path|default('Dockerfile', true) }}</code></div>{% endif %}
@@ -242,6 +248,39 @@
           {% endif %}
           {% if service.get('ingress') %}
           <div class="mt-1"><span class="badge text-bg-primary">Ingress: {{ service.ingress.host }}{{ service.ingress.path }}</span>{% if service.ingress.tls %} <span class="badge text-bg-success">TLS</span>{% endif %}</div>
+          {% endif %}
+          {% if has_project_permission('service:scale') %}
+          <div class="mt-3 pt-3 border-top">
+            {% if service.autoscaling %}
+            <div class="alert alert-info py-2 mb-0 small">
+              Service đang được HPA quản lý nên scale thủ công đã bị khóa.
+            </div>
+            {% else %}
+            <form method="post" action="{{ url_for('ui.application_scale', application_id=app.id) }}" class="row g-2 align-items-end" onsubmit="return confirmServiceScale(event, this, {{ service.replicas|int }});">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <input type="hidden" name="service" value="{{ service.name }}">
+              <div class="col-sm-4">
+                <label class="form-label small mb-1" for="replicas-{{ loop.index }}">Số replica mong muốn</label>
+                <input
+                  class="form-control form-control-sm"
+                  id="replicas-{{ loop.index }}"
+                  name="replicas"
+                  type="number"
+                  min="0"
+                  max="{{ service_scale_limits.get(service.name, scale_max_replicas) }}"
+                  value="{{ service.replicas }}"
+                  required
+                >
+              </div>
+              <div class="col-sm-8 d-flex flex-wrap gap-2">
+                <button class="btn btn-outline-secondary btn-sm" type="submit" name="direction" value="down" {% if service.replicas|int <= 0 %}disabled{% endif %}>− Scale down</button>
+                <button class="btn btn-outline-primary btn-sm" type="submit">Áp dụng</button>
+                <button class="btn btn-primary btn-sm" type="submit" name="direction" value="up">+ Scale up</button>
+              </div>
+            </form>
+            <div class="form-text">Scale up phải còn quota; scale down luôn được ưu tiên cho phép.</div>
+            {% endif %}
+          </div>
           {% endif %}
         </div>
         {% endfor %}
@@ -405,6 +444,18 @@
 </div>
 
 <script>
+function confirmServiceScale(event, form, currentReplicas) {
+  const direction = event.submitter ? event.submitter.value : '';
+  const input = form.querySelector('input[name="replicas"]');
+  let target = Number.parseInt(input.value, 10);
+  if (direction === 'up') target = currentReplicas + 1;
+  if (direction === 'down') target = Math.max(0, currentReplicas - 1);
+  if (target === 0 && currentReplicas > 0) {
+    return window.confirm('Scale về 0 sẽ dừng toàn bộ Pod của service này. Tiếp tục?');
+  }
+  return true;
+}
+
 function fetchManifest() {
   const pre = document.getElementById('manifest-preview');
   pre.style.display = 'block'; pre.textContent = 'Loading...';

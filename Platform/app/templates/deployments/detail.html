@@ -21,7 +21,7 @@
             <tr>
               <td>{{ app.name }}</td>
               <td>{{ app.status }}</td>
-              <td>{{ app.replicas }}</td>
+              <td>{{ app.services | sum(attribute='replicas') }}</td>
               <td>
                 {% if app.url %}
                 <a href="{{ app.url }}" target="_blank" rel="noopener">{{ app.url }}</a>
@@ -30,9 +30,9 @@
                 {% endif %}
               </td>
               <td>
-                <button class="btn btn-sm btn-outline-primary">Scale</button>
-                <button class="btn btn-sm btn-outline-warning">Restart</button>
-                <button class="btn btn-sm btn-outline-secondary">Rollback</button>
+                <a class="btn btn-sm btn-outline-primary" href="{{ url_for('ui.application_detail', application_id=app.id) }}#services">Scale</a>
+                <a class="btn btn-sm btn-outline-warning" href="{{ url_for('ui.application_detail', application_id=app.id) }}#overview">Quản lý</a>
+                <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('ui.application_detail', application_id=app.id) }}#deployments">Rollback</a>
               </td>
             </tr>
             {% endfor %}

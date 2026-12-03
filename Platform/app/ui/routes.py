@@ -528,8 +528,30 @@ def application_detail(application_id):
             return redirect(url_for("ui.application_detail", application_id=application_id))
 
     runtime = summarize_runtime(application)
+    scale_max_replicas = int(current_app.config.get("SCALE_MAX_REPLICAS", 100))
+    service_scale_limits = {}
+    for service in application.get("services", []):
+        try:
+            service_limit = int(
+                service.get("max_replicas") or scale_max_replicas
+            )
+        except (TypeError, ValueError):
+            service_limit = scale_max_replicas
+        service_scale_limits[str(service.get("name", ""))] = max(
+            0, min(service_limit, scale_max_replicas)
+        )
     pipeline_steps = build_pipeline_steps(application)
     cluster_status = get_application_status(application)
+    deployment_runtime = {}
+    for deployment in cluster_status.get("deployments", []):
+        name = str(deployment.get("metadata", {}).get("name", ""))
+        deployment_runtime[name] = {
+            "desired": int(deployment.get("spec", {}).get("replicas", 0) or 0),
+            "ready": int(deployment.get("status", {}).get("readyReplicas", 0) or 0),
+            "available": int(
+                deployment.get("status", {}).get("availableReplicas", 0) or 0
+            ),
+        }
     deployments = list_deployments(application_id)
     current_deployment = (
         get_deployment(application.get("current_deployment_id"))
@@ -552,6 +574,9 @@ def application_detail(application_id):
         runtime=runtime,
         pipeline_steps=pipeline_steps,
         cluster_status=cluster_status,
+        deployment_runtime=deployment_runtime,
+        scale_max_replicas=scale_max_replicas,
+        service_scale_limits=service_scale_limits,
         deployments=deployments,
         current_deployment=current_deployment,
         latest_pipeline=latest_pipeline,
@@ -693,7 +718,28 @@ def application_restart(application_id):
 @login_required
 def application_scale(application_id):
     application = _get_authorized_application(application_id, SERVICE_SCALE)
+    service_name = request.form.get("service", "").strip()
+    direction = request.form.get("direction", "").strip().lower()
     raw_replicas = request.form.get("replicas", "").strip()
+    if direction in {"up", "down"}:
+        target = next(
+            (
+                service for service in application.get("services", [])
+                if str(service.get("name", "")) == service_name
+            ),
+            None,
+        )
+        if target is None:
+            raw_replicas = ""
+        else:
+            try:
+                current_replicas = int(target.get("replicas", 1) or 0)
+            except (TypeError, ValueError):
+                current_replicas = -1
+            raw_replicas = str(
+                current_replicas + 1 if direction == "up"
+                else max(0, current_replicas - 1)
+            )
     try:
         replicas = int(raw_replicas)
     except (TypeError, ValueError):
@@ -711,8 +757,10 @@ def application_scale(application_id):
         flash(message, "danger")
         return redirect(url_for("ui.application_detail", application_id=application_id))
     try:
-        validate_scale(application, replicas)
-        success, output = scale_application(application, replicas)
+        validate_scale(application, replicas, service_name=service_name)
+        success, output = scale_application(
+            application, replicas, service_name=service_name
+        )
         from app.db import db
 
         db.session.commit()
@@ -725,7 +773,10 @@ def application_scale(application_id):
             application["id"],
             "FAILED",
             str(exc),
-            metadata={**exc.details, "requested_replicas": replicas},
+            metadata={
+                **exc.details, "requested_replicas": replicas,
+                "service": service_name or None,
+            },
         )
         flash(str(exc), "danger")
         return redirect(url_for("ui.application_detail", application_id=application_id))
@@ -738,7 +789,10 @@ def application_scale(application_id):
             application["id"],
             "FAILED",
             str(exc),
-            metadata={"requested_replicas": replicas},
+            metadata={
+                "requested_replicas": replicas,
+                "service": service_name or None,
+            },
         )
         flash(str(exc), "danger")
         return redirect(url_for("ui.application_detail", application_id=application_id))
@@ -747,10 +801,21 @@ def application_scale(application_id):
 
         db.session.rollback()
         raise
-    record_completed_job("Kubectl", f"Scale application lên {replicas}", application["name"], success, output, command=f"kubectl scale --replicas={replicas}")
-    record_audit("APPLICATION_SCALE", application["id"], _result_label(success), output[:500], metadata={"replicas": replicas})
+    target_label = service_name or "tất cả service"
+    record_completed_job(
+        "Kubectl", f"Scale {target_label} lên {replicas}",
+        application["name"], success, output,
+        command=f"kubectl scale --replicas={replicas}",
+        metadata={"application_id": application["id"], "service": service_name},
+    )
+    record_audit(
+        "APPLICATION_SCALE", application["id"], _result_label(success),
+        output[:500], metadata={"replicas": replicas, "service": service_name or None},
+    )
     flash(("Scale thành công. " if success else "Scale thất bại. ") + output, "success" if success else "danger")
-    return redirect(url_for("ui.application_detail", application_id=application_id))
+    return redirect(
+        url_for("ui.application_detail", application_id=application_id) + "#services"
+    )
 
 
 @ui_bp.post("/applications/<application_id>/delete-workloads")
@@ -1325,7 +1390,11 @@ def monitoring_install_stack():
     success_all = all(result.values())
     record_completed_job("Kubectl", "Deploy monitoring stack", "monitoring", success_all, json.dumps(result, ensure_ascii=False, indent=2), command="kubectl apply monitoring manifests")
     record_audit("MONITORING_INSTALL_STACK", "monitoring", _result_label(success_all), json.dumps(result, ensure_ascii=False))
-    flash(f"Deploy monitoring stack: {'✅ tất cả thành công' if success_all else '⚠ có lỗi - kiểm tra log'} — {result}", "success" if success_all else "warning")
+    flash(
+        f"Deploy monitoring stack: "
+        f"{'tất cả thành công' if success_all else 'có lỗi - kiểm tra log'} — {result}",
+        "success" if success_all else "warning",
+    )
     return redirect(url_for("ui.monitoring"))
 
 

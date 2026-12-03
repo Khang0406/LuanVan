@@ -580,28 +580,62 @@ def restart_application(application: dict[str, Any]) -> tuple[bool, str]:
     return all_success, "\n".join(outputs)
 
 
-def scale_application(application: dict[str, Any], replicas: int) -> tuple[bool, str]:
+def scale_application(
+    application: dict[str, Any], replicas: int, service_name: str = ""
+) -> tuple[bool, str]:
     if not isinstance(replicas, int) or replicas < 0:
         return False, "Replica phải là số nguyên không âm."
     namespace = application["namespace"]
     outputs: list[str] = []
     all_success = True
 
-    for service in application.get("services", []):
+    services = application.get("services", [])
+    targets = [
+        service for service in services
+        if not service_name or str(service.get("name", "")) == service_name
+    ]
+    if not targets:
+        return False, f"Service '{service_name}' không tồn tại trong application."
+    autoscaled = [
+        str(service.get("name", "")) for service in targets
+        if service.get("autoscaling")
+    ]
+    if autoscaled:
+        return False, (
+            "Không thể scale thủ công service đang bật HPA: "
+            + ", ".join(autoscaled)
+            + ". Hãy tắt autoscaling hoặc thay đổi cấu hình HPA."
+        )
+
+    scaled_services: list[str] = []
+    for service in targets:
         deployment_name = f"{application['id']}-{service['name']}"
-        success, output = run_kubectl(["scale", f"deployment/{deployment_name}", f"--replicas={replicas}", "-n", namespace])
+        success, output = run_kubectl([
+            "scale", f"deployment/{deployment_name}",
+            f"--replicas={replicas}", "-n", namespace,
+        ])
         all_success = all_success and success
-        outputs.append(output)
+        outputs.append(f"{service['name']}: {output}")
         # Persist only the deployments that Kubernetes actually accepted. A
         # partial failure must not claim every service reached the new size.
         if success:
             service["replicas"] = replicas
+            scaled_services.append(str(service["name"]))
 
+    target_label = service_name or "tất cả service"
     if all_success:
-        add_activity(application, "SCALE", f"Scale application lên {replicas} replicas/service thành công.", "Done")
+        add_activity(
+            application, "SCALE",
+            f"Scale {target_label} lên {replicas} replica thành công.", "Done",
+        )
     else:
-        add_activity(application, "SCALE", f"Scale application lên {replicas} replicas/service thất bại.", "Failed")
-    save_application(application)
+        add_activity(
+            application, "SCALE",
+            f"Scale {target_label} lên {replicas} replica chưa hoàn tất. "
+            f"Đã cập nhật: {', '.join(scaled_services) or 'không có'}.", "Failed",
+        )
+    if scaled_services:
+        save_application(application)
     return all_success, "\n".join(outputs)
 
 
