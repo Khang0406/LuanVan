@@ -24,6 +24,17 @@ python scripts/manage_database.py upgrade
 python run.py
 ```
 
+Để Web và Celery Worker tự khởi động lại cùng phiên đăng nhập trên máy demo
+Linux, cài systemd user services một lần:
+
+```bash
+python scripts/install_user_services.py
+systemctl --user status platform-web platform-worker
+```
+
+Production Kubernetes đã chạy Web và `pipeline-worker` cùng một Pod nên không
+cần cài các user service này.
+
 Mở terminal thứ hai để pipeline queued được xử lý (Celery worker):
 
 ```bash

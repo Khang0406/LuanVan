@@ -224,14 +224,19 @@ class ProjectTenancyTests(unittest.TestCase):
 
         client = self.client_for(self.alice_session, self.alpha_id)
         csrf = self.csrf(client, "/applications/new")
+        creation_page = client.get("/applications/new")
+        self.assertNotIn("Docker image có sẵn".encode(), creation_page.data)
+        self.assertNotIn(b'name="docker_image"', creation_page.data)
+        self.assertIn(b'name="source_type" value="github"', creation_page.data)
         form = MultiDict([
             ("csrf_token", csrf),
             ("name", "new-alpha-app"),
             ("owner", "alpha-team"),
             ("source_type", "docker"),
             ("docker_image", "nginx:stable-alpine"),
+            ("github_url", "https://github.com/example/new-alpha-app.git"),
             ("service_names", "web"),
-            ("service_images", "nginx:stable-alpine"),
+            ("service_images", ""),
             ("service_ports", "80"),
             ("service_replicas", "1"),
             ("service_types", "ClusterIP"),
@@ -245,6 +250,8 @@ class ProjectTenancyTests(unittest.TestCase):
         self.assertEqual(response.status_code, 302)
         created = next(app for app in list_applications() if app["id"] == "new-alpha-app")
         self.assertEqual(created["project_id"], self.alpha_id)
+        self.assertEqual(created["source_type"], "github")
+        self.assertEqual(created["docker_image"], "")
 
     def test_archived_project_is_excluded_for_members_and_platform_admin(self):
         from app.db import db

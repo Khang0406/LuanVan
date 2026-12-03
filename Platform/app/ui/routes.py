@@ -401,51 +401,51 @@ def application_form():
     if not has_permission(current_user, APPLICATION_CREATE, project.id):
         abort(403)
     if request.method == "POST":
+        form_data = request.form.copy()
+        # New applications always start from GitHub. Direct Docker-image
+        # applications remain supported only for existing legacy records.
+        form_data["source_type"] = "github"
+        form_data["docker_image"] = ""
         required_fields = ["name", "owner"]
-        missing_fields = [field for field in required_fields if not request.form.get(field, "").strip()]
+        missing_fields = [
+            field for field in required_fields
+            if not form_data.get(field, "").strip()
+        ]
 
         # multi-service: cần ít nhất 1 service có tên
-        service_names = request.form.getlist("service_names")
+        service_names = form_data.getlist("service_names")
         has_service = any(name.strip() for name in service_names)
         if not has_service:
             missing_fields.append("service_names")
 
-        # nếu source_type = docker, cần docker_image hoặc mỗi service có image riêng
-        if request.form.get("source_type") == "docker":
-            has_docker_image = request.form.get("docker_image", "").strip()
-            service_images = request.form.getlist("service_images")
-            has_service_image = any(img.strip() for img in service_images)
-            if not has_docker_image and not has_service_image:
-                missing_fields.append("docker_image (hoặc khai báo image trong mỗi service)")
-
-        if request.form.get("source_type") == "github" and not request.form.get("github_url", "").strip():
+        if not form_data.get("github_url", "").strip():
             missing_fields.append("github_url")
 
         if missing_fields:
             flash("Vui lòng nhập đủ thông tin application/source/runtime.", "danger")
-            return render_template("applications/form.html", form=request.form)
+            return render_template("applications/form.html", form=form_data)
 
         try:
-            application = create_application(request.form, current_user, project.id)
+            application = create_application(form_data, current_user, project.id)
         except QuotaExceeded as exc:
             record_audit(
                 "APPLICATION_CREATE",
-                request.form.get("name", ""),
+                form_data.get("name", ""),
                 "FAILED",
                 str(exc),
                 metadata=exc.details,
             )
             flash(str(exc), "danger")
-            return render_template("applications/form.html", form=request.form), 409
+            return render_template("applications/form.html", form=form_data), 409
         except ValueError as exc:
-            record_audit("APPLICATION_CREATE", request.form.get("name", ""), "FAILED", str(exc))
+            record_audit("APPLICATION_CREATE", form_data.get("name", ""), "FAILED", str(exc))
             flash(str(exc), "danger")
-            return render_template("applications/form.html", form=request.form), 409
+            return render_template("applications/form.html", form=form_data), 409
         record_audit("APPLICATION_CREATE", application["id"], "SUCCESS", f"Đã tạo application {application['name']}.")
         flash(f"Đã tạo application {application['name']}.", "success")
         return redirect(url_for("ui.application_detail", application_id=application["id"]))
 
-    return render_template("applications/form.html", form={})
+    return render_template("applications/form.html", form={"source_type": "github"})
 
 
 @ui_bp.post("/applications/analyze-repository")

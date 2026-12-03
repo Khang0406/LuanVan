@@ -279,6 +279,9 @@ def _parse_services_from_form(form: dict[str, Any]) -> list[dict[str, Any]]:
     auto_route_values = form.getlist("service_auto_routes")
     build_contexts = form.getlist("service_build_contexts")
     dockerfile_paths = form.getlist("service_dockerfile_paths")
+    build_required_values = form.getlist("service_build_required")
+    probe_modes = form.getlist("service_probe_modes")
+    health_paths = form.getlist("service_health_paths")
     runtime_profile = form.get("runtime_profile", "auto").strip().lower() or "auto"
     allowed_profiles = {
         "auto", "dockerfile", "static", "php", "node", "python", "java", "go", "custom"
@@ -303,7 +306,16 @@ def _parse_services_from_form(form: dict[str, Any]) -> list[dict[str, Any]]:
             if i < len(workload_types) and workload_types[i]
             else "web"
         )
-        if workload_type not in {"web", "worker"}:
+        role_tokens = {
+            token for token in re.split(r"[^a-z0-9]+", f"{name} {image}".lower())
+            if token
+        }
+        if role_tokens.intersection({
+            "db", "database", "mysql", "mariadb", "postgres", "postgresql",
+            "redis", "cache",
+        }):
+            workload_type = "internal"
+        if workload_type not in {"web", "worker", "internal"}:
             raise ValueError(f"Loại workload của service {name} không hợp lệ.")
         service_runtime_profile = (
             runtime_profiles[i].strip().lower()
@@ -365,13 +377,67 @@ def _parse_services_from_form(form: dict[str, Any]) -> list[dict[str, Any]]:
             # NodePort is unnecessary and consumes an avoidable public port.
             svc_type = "ClusterIP"
             node_port = ""
-        if workload_type == "worker":
+        if workload_type in {"worker", "internal"}:
             svc_type = "ClusterIP"
             node_port = ""
             ingress = None
+        if workload_type == "internal":
+            requested_public = False
         is_public = requested_public
         if ingress:
             is_public = True
+        build_required = not (
+            i < len(build_required_values)
+            and build_required_values[i] == "off"
+        )
+        if not build_required and not image:
+            raise ValueError(
+                f"Service nội bộ {name} không build từ source nên phải có image nền."
+            )
+        probe_mode = (
+            probe_modes[i].strip().lower()
+            if i < len(probe_modes) and probe_modes[i]
+            else ("tcp" if workload_type in {"web", "internal"} else "off")
+        )
+        if probe_mode not in {"off", "tcp", "http"}:
+            raise ValueError(f"Kiểu health probe của service {name} không hợp lệ.")
+        health_path = (
+            health_paths[i].strip()
+            if i < len(health_paths) and health_paths[i].strip()
+            else ingress_path
+        )
+        if probe_mode == "http":
+            from app.modules.networking.service import normalize_path
+
+            health_path = normalize_path(health_path)
+        probes: dict[str, Any] = {}
+        if probe_mode in {"tcp", "http"}:
+            probe_action = (
+                {"type": "httpGet", "path": health_path, "port": port}
+                if probe_mode == "http"
+                else {"type": "tcpSocket", "port": port}
+            )
+            probes = {
+                "startupProbe": {
+                    **probe_action,
+                    "periodSeconds": 3,
+                    "timeoutSeconds": 2,
+                    "failureThreshold": 40,
+                },
+                "readinessProbe": {
+                    **probe_action,
+                    "periodSeconds": 5,
+                    "timeoutSeconds": 2,
+                    "failureThreshold": 6,
+                },
+                "livenessProbe": {
+                    **probe_action,
+                    "initialDelaySeconds": 15,
+                    "periodSeconds": 10,
+                    "timeoutSeconds": 2,
+                    "failureThreshold": 3,
+                },
+            }
         services.append({
             "name": name,
             "image": image,
@@ -384,6 +450,9 @@ def _parse_services_from_form(form: dict[str, Any]) -> list[dict[str, Any]]:
             "runtime_profile": service_runtime_profile,
             "build_context": build_context,
             "dockerfile_path": dockerfile_path,
+            "build_required": build_required,
+            "probe_mode": probe_mode,
+            "health_path": health_path if probe_mode == "http" else "",
             "database_binding": (
                 database_bindings[i] == "on" if i < len(database_bindings) else False
             ),
@@ -398,6 +467,7 @@ def _parse_services_from_form(form: dict[str, Any]) -> list[dict[str, Any]]:
             "max_replicas": _bounded_int(form.get("max_replicas"), "Max replicas", max(replicas, 5), 1, 100),
             "autoscaling": form.get("autoscaling") == "on",
             "cpu_threshold": _bounded_int(form.get("cpu_threshold"), "CPU threshold", 50, 1, 100),
+            **probes,
             **({"ingress": ingress} if ingress else {}),
         })
 
@@ -548,6 +618,9 @@ def create_application(
     services = _parse_services_from_form(form)
     if not services:
         raise ValueError("Application phải có ít nhất một service.")
+    service_names = [service["name"] for service in services]
+    if len(service_names) != len(set(service_names)):
+        raise ValueError("Tên các service trong application không được trùng nhau.")
     for service in services:
         if service["min_replicas"] > service["max_replicas"]:
             raise ValueError("Min replicas không được lớn hơn max replicas.")

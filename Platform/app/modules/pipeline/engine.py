@@ -497,12 +497,20 @@ def _run_pipeline(pipeline_run: dict[str, Any]) -> None:
                 if has_php or has_composer:
                     public_image = "php:8.2-apache"
                 elif has_package_json:
-                    public_image = "node:18-alpine"
+                    from app.modules.pipeline.build import detect_node_runtime
+
+                    try:
+                        public_image = detect_node_runtime(source_dir)["image"]
+                    except ValueError as exc:
+                        _update_stage(pipeline_run, "DEPLOY", "Failed", str(exc))
+                        _stop_failed_pipeline(pipeline_run, "DEPLOY", application)
+                        return
                 elif has_python:
                     public_image = "python:3.11-slim"
 
             for svc in application["services"]:
-                svc["image"] = public_image
+                if svc.get("build_required", True):
+                    svc["image"] = public_image
             pipeline_run["image"] = public_image
             add_activity(application, "PIPELINE", f"Sử dụng image public {public_image} (development fallback)", "Done")
 

@@ -317,7 +317,8 @@ def verify_application(
                 errors.append(f"{name}: kubectl trả về Pod JSON không hợp lệ.")
 
         requires_service = service.get(
-            "requires_service", service.get("workload_type", "web") == "web"
+            "requires_service",
+            service.get("workload_type", "web") in {"web", "internal"},
         )
         if requires_service:
             svc_ok, svc_output = run_kubectl(

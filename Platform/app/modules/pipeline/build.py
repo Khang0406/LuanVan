@@ -4,6 +4,7 @@ Uses Docker Hub credentials from environment variables or application-level
 registry configuration. Falls back gracefully when credentials are missing.
 """
 
+import json
 import os
 import re
 import shutil
@@ -21,6 +22,7 @@ from app.registry_credentials import resolve_registry_credential
 
 BUILD_DIR = BASE_DIR / "app" / "data" / "builds"
 DEFAULT_REGISTRY = "docker.io"
+DEFAULT_NODE_MAJOR = 20
 
 
 def _now() -> str:
@@ -244,6 +246,127 @@ def find_dockerfile(work_dir: Path) -> Path | None:
     return None
 
 
+def _read_package_json(work_dir: Path) -> dict[str, Any]:
+    """Read bounded package metadata without crashing repository analysis."""
+    path = work_dir / "package.json"
+    try:
+        if not path.is_file() or path.stat().st_size > 2_000_000:
+            return {}
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        return payload if isinstance(payload, dict) else {}
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        return {}
+
+
+def _version_tuple(value: str) -> tuple[int, int, int] | None:
+    """Extract the first semantic-looking Node version from a version/range."""
+    match = re.search(r"(?<!\d)(\d{1,3})(?:\.(\d{1,3}))?(?:\.(\d{1,3}))?", value)
+    if not match:
+        return None
+    return tuple(int(part or 0) for part in match.groups())
+
+
+def detect_node_runtime(work_dir: Path) -> dict[str, Any]:
+    """Resolve a Node image from version files, package engines and Next.js."""
+    package = _read_package_json(work_dir)
+    explicit = ""
+    source = "platform default"
+    for filename in (".nvmrc", ".node-version"):
+        path = work_dir / filename
+        try:
+            if path.is_file() and path.stat().st_size <= 1_024:
+                explicit = path.read_text(encoding="utf-8").strip()
+                source = filename
+                break
+        except (OSError, UnicodeError):
+            continue
+    if not explicit:
+        engines = package.get("engines", {})
+        if isinstance(engines, dict) and isinstance(engines.get("node"), str):
+            explicit = engines["node"].strip()
+            source = "package.json#engines.node"
+
+    requested = _version_tuple(explicit) if explicit else None
+    pinned_runtime = source in {".nvmrc", ".node-version"} or (
+        source == "package.json#engines.node"
+        and not any(operator in explicit for operator in (">", "<", "||"))
+    )
+    minimum = requested or (DEFAULT_NODE_MAJOR, 0, 0)
+
+    dependencies: dict[str, Any] = {}
+    for key in ("dependencies", "devDependencies"):
+        values = package.get(key, {})
+        if isinstance(values, dict):
+            dependencies.update(values)
+    next_requirement = str(dependencies.get("next", "")).strip()
+    if next_requirement:
+        next_version = _version_tuple(next_requirement)
+        if next_requirement.lower() in {"latest", "next", "*"} or (
+            next_version and next_version[0] >= 16
+        ):
+            next_minimum = (20, 9, 0)
+        else:
+            next_minimum = (18, 18, 0)
+        pinned_below_minimum = bool(
+            requested
+            and pinned_runtime
+            and (
+                requested[0] < next_minimum[0]
+                or (
+                    requested[0] == next_minimum[0]
+                    and "." in explicit
+                    and requested < next_minimum
+                )
+            )
+        )
+        if pinned_below_minimum:
+            raise ValueError(
+                "RUNTIME_VERSION_INCOMPATIBLE: "
+                f"{source} yêu cầu Node {explicit}, nhưng Next.js "
+                f"{next_requirement} cần Node >="
+                f"{'.'.join(str(part) for part in next_minimum)}."
+            )
+        minimum = max(minimum, next_minimum)
+        if not explicit:
+            source = f"Next.js {next_requirement}"
+
+    major = max(requested[0] if requested else DEFAULT_NODE_MAJOR, minimum[0])
+    return {
+        "major": major,
+        "image": f"node:{major}-alpine",
+        "requested": explicit,
+        "source": source,
+        "minimum": minimum,
+        "next": next_requirement,
+    }
+
+
+def validate_node_dockerfile(work_dir: Path, dockerfile: Path) -> dict[str, Any] | None:
+    """Fail before Docker build when a Node base image is below requirements."""
+    if not (work_dir / "package.json").is_file():
+        return None
+    runtime = detect_node_runtime(work_dir)
+    try:
+        if dockerfile.stat().st_size > 1_000_000:
+            return runtime
+        content = dockerfile.read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return runtime
+    majors = [
+        int(value)
+        for value in re.findall(r"(?im)^\s*FROM\s+node:(\d+)(?:[.\-]|\s|$)", content)
+    ]
+    minimum = runtime["minimum"]
+    if majors and min(majors) < minimum[0]:
+        raise ValueError(
+            "RUNTIME_VERSION_INCOMPATIBLE: "
+            f"Dockerfile dùng Node {min(majors)}, nhưng source yêu cầu Node >="
+            f"{'.'.join(str(part) for part in minimum)}. "
+            f"Hãy đổi base image thành {runtime['image']} hoặc mới hơn."
+        )
+    return runtime
+
+
 def _suggestion_slug(value: str, fallback: str = "service") -> str:
     slug = re.sub(r"[^a-z0-9-]+", "-", value.lower()).strip("-")
     return slug or fallback
@@ -284,6 +407,9 @@ def _dockerfile_port(path: Path, fallback: int) -> int:
 
 def _workload_type(name: str) -> str:
     lowered = name.lower()
+    parts = {part for part in re.split(r"[-_.]+", lowered) if part}
+    if parts.intersection({"db", "database", "mysql", "mariadb", "postgres", "postgresql", "redis", "cache"}):
+        return "internal"
     return "worker" if any(token in lowered for token in ("worker", "consumer", "queue")) else "web"
 
 
@@ -358,7 +484,7 @@ def analyze_repository(work_dir: Path) -> dict[str, Any]:
                     continue
                 build = item.get("build") if isinstance(item.get("build"), dict) else {}
                 workload = str(item.get("type", "web")).lower()
-                workload = "worker" if workload == "worker" else "web"
+                workload = workload if workload in {"web", "worker", "internal"} else "web"
                 context = str(build.get("context", "."))
                 dockerfile = str(build.get("dockerfile", "Dockerfile"))
                 dependencies = item.get("dependsOn", [])
@@ -370,9 +496,12 @@ def analyze_repository(work_dir: Path) -> dict[str, Any]:
                     "build_context": context,
                     "dockerfile_path": dockerfile,
                     "image": str(item.get("image", "")),
+                    "build_required": bool(build) or not bool(item.get("image")),
                     "runtime_profile": str(item.get("profile", "dockerfile" if build else "auto")),
                     "port": _suggested_port(item.get("port"), 80),
-                    "public": bool(item.get("public", workload == "web")),
+                    "public": bool(item.get("public", workload == "web")) if workload == "web" else False,
+                    "path": str(item.get("path", "/")),
+                    "probe": str(item.get("probe", "tcp" if workload != "worker" else "off")),
                     "dependencies": [str(value) for value in dependencies],
                 })
             descriptor_databases = descriptor.get("databases", [])
@@ -423,14 +552,31 @@ def analyze_repository(work_dir: Path) -> dict[str, Any]:
                         "init_sql_path": sql_files[0] if sql_files else "",
                     })
                     continue
-                if any(value in image_lower for value in ("redis", "mongo", "rabbitmq", "kafka")):
+                if "redis" in image_lower:
+                    services.append({
+                        "name": _suggestion_slug(str(name), "redis"),
+                        "workload_type": "internal",
+                        "build_context": ".",
+                        "dockerfile_path": "Dockerfile",
+                        "image": image or "redis:7-alpine",
+                        "build_required": False,
+                        "runtime_profile": "auto",
+                        "port": 6379,
+                        "public": False,
+                        "path": "/",
+                        "probe": "tcp",
+                        "dependencies": [],
+                    })
+                    continue
+                if any(value in image_lower for value in ("mongo", "rabbitmq", "kafka")):
                     warnings.append(
                         f"Compose service '{name}' dùng backing service chưa được hỗ trợ: {image or name}."
                     )
                     continue
                 if image and not item.get("build"):
                     warnings.append(
-                        f"Compose service '{name}' chỉ dùng image có sẵn; hãy thêm thủ công dưới dạng Docker image."
+                        f"Compose service '{name}' chỉ có image {image} và không có build context; "
+                        "luồng GitHub-only không tự nhận service ứng dụng này."
                     )
                     continue
                 build = item.get("build", ".")
@@ -457,9 +603,12 @@ def analyze_repository(work_dir: Path) -> dict[str, Any]:
                     "build_context": context,
                     "dockerfile_path": dockerfile,
                     "image": image,
+                    "build_required": True,
                     "runtime_profile": "dockerfile" if item.get("build") else "auto",
                     "port": port,
                     "public": workload == "web" and bool(ports),
+                    "path": "/",
+                    "probe": "tcp" if workload == "web" else "off",
                     "dependencies": [str(value) for value in depends_on],
                 })
             if services:
@@ -480,9 +629,12 @@ def analyze_repository(work_dir: Path) -> dict[str, Any]:
                 "build_context": context,
                 "dockerfile_path": relative,
                 "image": "",
+                "build_required": True,
                 "runtime_profile": "dockerfile",
                 "port": _dockerfile_port(dockerfile, default_ports.get(service_profile, 80)),
                 "public": workload == "web" and index == 0,
+                "path": "/",
+                "probe": "tcp" if workload == "web" else "off",
                 "dependencies": [],
             })
 
@@ -504,9 +656,12 @@ def analyze_repository(work_dir: Path) -> dict[str, Any]:
                 "build_context": context,
                 "dockerfile_path": "Dockerfile",
                 "image": "",
+                "build_required": True,
                 "runtime_profile": service_profile,
                 "port": default_ports.get(service_profile, 80),
                 "public": workload == "web" and index == 0,
+                "path": "/",
+                "probe": "tcp" if workload == "web" else "off",
                 "dependencies": [],
             })
 
@@ -650,12 +805,24 @@ EXPOSE 80
 """
     elif profile == "node" or (profile == "auto" and has_package_json):
         # Node.js / Next.js / React
-        content = """FROM node:18-alpine
+        runtime = detect_node_runtime(work_dir)
+        node_image = runtime["image"]
+        port = _suggested_port(service.get("container_port"), 3000)
+        content = f"""FROM {node_image} AS dependencies
 WORKDIR /app
 COPY package*.json ./
-RUN npm ci --only=production 2>/dev/null || npm install
+RUN if [ -f package-lock.json ]; then npm ci; else npm install; fi
+
+FROM dependencies AS builder
 COPY . .
-EXPOSE 3000
+RUN npm run build --if-present
+RUN npm prune --omit=dev
+
+FROM {node_image} AS runner
+WORKDIR /app
+ENV NODE_ENV=production
+COPY --from=builder /app /app
+EXPOSE {port}
 CMD ["npm", "start"]
 """
     elif profile == "python" or (profile == "auto" and (has_requirements or has_pyproject)):
@@ -1107,10 +1274,30 @@ def build_from_github(
     # === BUILD ================================================================
     services = application.get("services", [])
     built_images: list[tuple[str, str]] = []  # [(service_name, image_tag)]
+    prebuilt_images: list[tuple[str, str]] = []
     build_outputs: dict[str, str] = {}
 
     for service in services:
         service_name = service["name"]
+        if service.get("build_required", True) is False:
+            image = str(service.get("image", "")).strip()
+            if not image:
+                _update_stage(
+                    pipeline_run,
+                    "BUILD",
+                    "Failed",
+                    f"Service nội bộ {service_name} thiếu image nền.",
+                )
+                _save_pipeline_run(pipeline_run)
+                return pipeline_run
+            prebuilt_images.append((service_name, image))
+            add_activity(
+                application,
+                "BUILD",
+                f"Service nội bộ {service_name}: dùng image nền {image}, không build từ source.",
+                "Done",
+            )
+            continue
         image_tag = _image_tag(application, service_name, registry_config, commit_sha)
 
         _update_stage(pipeline_run, "BUILD", "Running", f"Building {service_name} → {image_tag}...")
@@ -1178,6 +1365,21 @@ def build_from_github(
                 "Warning",
             )
 
+        try:
+            runtime = validate_node_dockerfile(build_context, dockerfile)
+        except ValueError as exc:
+            _update_stage(pipeline_run, "BUILD", "Failed", str(exc))
+            add_activity(application, "BUILD", str(exc), "Failed")
+            _save_pipeline_run(pipeline_run)
+            return pipeline_run
+        if runtime:
+            add_activity(
+                application,
+                "BUILD",
+                f"Node runtime: {runtime['image']} (nguồn: {runtime['source']}).",
+                "Done",
+            )
+
         build_timeout = int(application.get("build_timeout_seconds", 600))
         build_success, build_output = build_docker_image(
             work_dir, image_tag, dockerfile, build_context, build_timeout
@@ -1197,7 +1399,9 @@ def build_from_github(
 
     _update_stage(
         pipeline_run, "BUILD", "Done",
-        f"Built {len(built_images)} image(s): {', '.join(tag for _, tag in built_images)}",
+        f"Built {len(built_images)} image(s)"
+        + (f": {', '.join(tag for _, tag in built_images)}" if built_images else "")
+        + (f"; reused {len(prebuilt_images)} internal image(s)" if prebuilt_images else ""),
     )
     pipeline_run["build_outputs"] = build_outputs
     pipeline_run["service_images"] = [
@@ -1210,7 +1414,7 @@ def build_from_github(
     _update_stage(pipeline_run, "TEST", "Running", "Testing built images...")
     test_results: list[str] = []
     all_tests_passed = True
-    for service_name, image_tag in built_images:
+    for service_name, image_tag in [*built_images, *prebuilt_images]:
         service = next(item for item in services if item["name"] == service_name)
         test_ok, test_output = test_docker_image(application, service, image_tag)
         all_tests_passed = all_tests_passed and test_ok
@@ -1225,8 +1429,9 @@ def build_from_github(
     add_activity(application, "PIPELINE", f"TEST: {'; '.join(test_results)}", "Done")
 
     # === PUSH =================================================================
-    # Check if registry credentials are valid before attempting push
-    if not _has_valid_registry_credentials(registry_config):
+    # Check registry credentials only when at least one source-built image must
+    # be pushed. Official internal images such as Redis are pulled directly.
+    if built_images and not _has_valid_registry_credentials(registry_config):
         fallback_allowed = (
             application.get("deployment_mode") == "development"
             and application.get("development_fallback_enabled") is True
@@ -1254,7 +1459,14 @@ def build_from_github(
             )
         return pipeline_run
 
-    _update_stage(pipeline_run, "PUSH", "Running", "Pushing images to registry...")
+    if not built_images:
+        _update_stage(
+            pipeline_run, "PUSH", "Skipped",
+            "Không có image source-built; các internal service dùng image nền.",
+        )
+        pipeline_run["push_outputs"] = {}
+    else:
+        _update_stage(pipeline_run, "PUSH", "Running", "Pushing images to registry...")
     push_results: list[str] = []
     push_outputs: dict[str, str] = {}
     all_pushed = True
@@ -1279,11 +1491,11 @@ def build_from_github(
             push_results.append(f"{service_name}: push failed — {push_output}")
             all_pushed = False
 
-    if all_pushed:
+    if built_images and all_pushed:
         _update_stage(pipeline_run, "PUSH", "Done", "; ".join(push_results))
         add_activity(application, "PIPELINE", "PUSH: Đã push tất cả images thành công", "Done")
         pipeline_run["push_outputs"] = push_outputs
-    else:
+    elif built_images:
         pipeline_run["push_outputs"] = push_outputs
         _update_stage(pipeline_run, "PUSH", "Failed", "; ".join(push_results))
         add_activity(application, "PIPELINE", f"PUSH: Có image push thất bại: {'; '.join(push_results)}", "Failed")
@@ -1297,13 +1509,14 @@ def build_from_github(
                 svc["image"] = image_tag
                 svc["image_digest"] = digests.get(service_name, "")
 
-    pipeline_run["image"] = built_images[0][1] if built_images else ""
+    all_images = [*built_images, *prebuilt_images]
+    pipeline_run["image"] = all_images[0][1] if all_images else ""
     pipeline_run["deployment_mode"] = "Production"
     pipeline_run["service_images"] = [
         {"service": service_name, "image": image_tag, "digest": digests.get(service_name, "")}
         for service_name, image_tag in built_images
     ]
-    application["docker_image"] = built_images[0][1] if built_images else application.get("docker_image", "")
+    application["docker_image"] = all_images[0][1] if all_images else application.get("docker_image", "")
     save_application(application)
 
     # Store work_dir on pipeline_run so _run_pipeline can sync to worker if needed
