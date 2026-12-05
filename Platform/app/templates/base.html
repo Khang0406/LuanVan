@@ -24,7 +24,7 @@
       {% endif %}
       <a class="nav-link{{ ' active' if request.path.startswith('/projects') else '' }}" href="{{ url_for('projects.project_list') }}">Dự án</a>
       <a class="nav-link{{ ' active' if request.path.startswith('/applications') else '' }}" href="{{ url_for('ui.applications') }}">Ứng dụng</a>
-      <a class="nav-link{{ ' active' if request.path.startswith('/cicd') else '' }}" href="{{ url_for('ui.cicd') }}">CI/CD</a>
+      <a class="nav-link{{ ' active' if request.path.startswith('/cicd') else '' }}" href="{{ url_for('ui.cicd') }}">Lịch sử Pipeline</a>
       {% if has_project_permission('monitoring:read') %}<a class="nav-link{{ ' active' if request.path.startswith('/monitoring') else '' }}" href="{{ url_for('ui.monitoring') }}">Giám sát</a>{% endif %}
       <a class="nav-link{{ ' active' if request.path.startswith('/jobs') else '' }}" href="{{ url_for('ui.jobs') }}">Nhật ký tác vụ</a>
       {% if current_user.is_authenticated and (current_user.is_admin or has_project_permission('audit:read')) %}
