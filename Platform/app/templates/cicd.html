@@ -1,28 +1,28 @@
 {% extends 'base.html' %}{% block content %}
 <h1>CI/CD</h1>
-<p class="text-muted">Toàn cảnh pipeline; cấu hình và thao tác chi tiết nằm trong từng application.</p>
+<p class="text-muted">Tổng quan Pipeline; cấu hình và thao tác chi tiết nằm trong từng ứng dụng.</p>
 
 {% if current_user.is_admin %}
 <div class="card soft-card mb-4" id="platform-registry">
   <div class="card-body p-4">
     <div class="d-flex justify-content-between align-items-start gap-3 mb-3">
       <div>
-        <h4 class="mb-1">Platform Container Registry</h4>
+        <h4 class="mb-1">Registry dùng chung của nền tảng</h4>
         <p class="text-muted mb-0">
-          Cấu hình một lần; mọi application mặc định tự động dùng credential này để push image.
-          Token không được trả về UI hoặc lưu trong Pipeline/Job/Audit.
+          Cấu hình một lần; mọi ứng dụng mặc định dùng thông tin đăng nhập này để push image.
+          Token không được hiển thị lại hoặc lưu trong nhật ký Pipeline, tác vụ và kiểm toán.
         </p>
       </div>
       {% if platform_registry.configured %}
-      <span class="badge text-bg-success">Configured</span>
+      <span class="badge text-bg-success">Đã cấu hình</span>
       {% else %}
-      <span class="badge text-bg-warning">Not configured</span>
+      <span class="badge text-bg-warning">Chưa cấu hình</span>
       {% endif %}
     </div>
     {% if platform_registry.configured %}
     <div class="alert alert-success py-2">
       Đang dùng <strong>{{ platform_registry.registry }}</strong> /
-      <strong>{{ platform_registry.username }}</strong>. Nhập PAT mới bên dưới để rotate.
+      <strong>{{ platform_registry.username }}</strong>. Nhập PAT mới bên dưới để thay thế.
     </div>
     {% endif %}
     <form method="post" action="{{ url_for('ui.platform_registry_credential') }}" class="row g-3">
@@ -32,15 +32,15 @@
         <input class="form-control" name="registry_url" value="{{ platform_registry.registry or 'docker.io' }}" required>
       </div>
       <div class="col-md-4">
-        <label class="form-label">Username / organization</label>
+        <label class="form-label">Tên người dùng / tổ chức</label>
         <input class="form-control" name="registry_username" value="{{ platform_registry.username }}" autocomplete="username" required>
       </div>
       <div class="col-md-4">
-        <label class="form-label">New PAT / OAT</label>
+        <label class="form-label">PAT / OAT mới</label>
         <input class="form-control" type="password" name="registry_credential" autocomplete="new-password" required>
       </div>
       <div class="col-12">
-        <button class="btn btn-primary" type="submit">Lưu credential chung</button>
+        <button class="btn btn-primary" type="submit">Lưu thông tin đăng nhập chung</button>
       </div>
     </form>
   </div>
@@ -48,7 +48,7 @@
 {% endif %}
 
 <div class="row g-3 mb-4">
-  {% for label, value, color in [('Total', stats.total, 'primary'), ('Running / Queued', stats.running, 'info'), ('Failed', stats.failed, 'danger'), ('Success', stats.success, 'success')] %}
+  {% for label, value, color in [('Tổng số', stats.total, 'primary'), ('Đang chạy / Chờ', stats.running, 'info'), ('Thất bại', stats.failed, 'danger'), ('Thành công', stats.success, 'success')] %}
   <div class="col-md-3"><div class="card soft-card"><div class="card-body">
     <div class="text-muted small">{{ label }}</div><div class="display-6 text-{{ color }}">{{ value }}</div>
   </div></div></div>
@@ -56,17 +56,17 @@
 </div>
 
 <div class="card soft-card mb-4"><div class="card-body p-4">
-  <h4>Pipeline runs</h4>
+  <h4>Các lần chạy Pipeline</h4>
   <div class="table-responsive"><table class="table align-middle">
-    <thead><tr><th>Run</th><th>Application</th><th>Trigger</th><th>Commit</th><th>Status</th><th>Time</th></tr></thead>
+    <thead><tr><th>Lần chạy</th><th>Ứng dụng</th><th>Nguồn kích hoạt</th><th>Commit</th><th>Trạng thái</th><th>Thời gian</th></tr></thead>
     <tbody data-log-pager data-page-size="20">
     {% for run in runs %}
       <tr data-log-entry{% if loop.index > 20 %} hidden{% endif %}>
         <td><code>{{ run.id }}</code></td>
         <td><a href="{{ url_for('ui.application_pipeline_history', application_id=run.application_id) }}">{{ run.application_name }}</a></td>
-        <td>{{ run.trigger_type or 'Manual' }}</td>
+        <td>{{ {'Manual': 'Thủ công', 'GitPush': 'Push GitHub', 'Webhook': 'Webhook'}.get(run.trigger_type, run.trigger_type or 'Thủ công') }}</td>
         <td><code>{{ run.commit_sha[:12] if run.commit_sha else '-' }}</code></td>
-        <td><span class="badge text-bg-{{ 'success' if run.status == 'Success' else ('danger' if run.status == 'Failed' else 'info') }}">{{ run.status }}</span></td>
+        <td><span class="badge text-bg-{{ 'success' if run.status == 'Success' else ('danger' if run.status == 'Failed' else 'info') }}">{{ {'Success': 'Thành công', 'Failed': 'Thất bại', 'Running': 'Đang chạy', 'Queued': 'Đang chờ', 'Interrupted': 'Bị gián đoạn', 'DevelopmentFallback': 'Dự phòng thử nghiệm'}.get(run.status, run.status) }}</span></td>
         <td>{{ run.updated_at or run.created_at }}</td>
       </tr>
     {% else %}<tr><td colspan="6" class="text-muted">Chưa có pipeline.</td></tr>{% endfor %}
@@ -75,8 +75,8 @@
 </div></div>
 
 <div class="card soft-card"><div class="card-body p-4">
-  <h4>Recent stage events</h4>
-  <table class="table"><thead><tr><th>Time</th><th>Application</th><th>Event</th><th>Status</th></tr></thead>
+  <h4>Sự kiện gần đây</h4>
+  <table class="table"><thead><tr><th>Thời gian</th><th>Ứng dụng</th><th>Sự kiện</th><th>Trạng thái</th></tr></thead>
   <tbody data-log-pager data-page-size="20">{% for e in events %}<tr data-log-entry{% if loop.index > 20 %} hidden{% endif %}><td>{{ e.time }}</td><td>{{ e.actor }}</td><td>{{ e.event }}</td><td>{{ e.status }}</td></tr>{% endfor %}</tbody></table>
 </div></div>
 {% endblock %}

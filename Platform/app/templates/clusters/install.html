@@ -1,5 +1,5 @@
 {% extends 'base.html' %}{% block content %}
-<h1>Wizard cài đặt Kubernetes bằng Ansible</h1>
+<h1>Trình cài đặt Kubernetes bằng Ansible</h1>
 <p class="text-muted">Chọn master/worker, dry-run để kiểm tra inventory, sau đó chạy playbook cài K3s từ xa.</p>
 
 {% with messages = get_flashed_messages(with_categories=true) %}
@@ -23,8 +23,8 @@
             <thead>
               <tr>
                 <th>Chọn</th>
-                <th>Server</th>
-                <th>External IP / Internal IP</th>
+                <th>Máy chủ</th>
+                <th>IP ngoài / IP nội bộ</th>
                 <th>SSH user</th>
                 <th>Role khi cài</th>
               </tr>
@@ -126,7 +126,7 @@
   <div class="col-lg-4">
     <div class="card soft-card">
       <div class="card-body p-4">
-        <h4>Checklist</h4>
+        <h4>Danh sách kiểm tra</h4>
         <ul>
           <li>SSH từ máy web đến tất cả node</li>
           <li>Ansible ping thành công tới tất cả node</li>

@@ -39,7 +39,7 @@
             {% endif %}
           </div>
           <div class="col-md-4">
-            <label class="form-label">Owner/team *</label>
+            <label class="form-label">Chủ sở hữu / nhóm *</label>
             <input class="form-control" name="owner" value="{{ form.owner or current_user.username }}" placeholder="Tự động từ tài khoản">
           </div>
           <input type="hidden" name="source_type" value="github">
@@ -52,7 +52,7 @@
             <div class="form-text">Hệ thống phân tích source code và tự build image cho từng service.</div>
           </div>
           <div class="col-md-3 github-only advanced-github" style="display:{{ 'block' if form.source_type == 'github' else 'none' }};">
-            <label class="form-label">Default branch</label>
+            <label class="form-label">Nhánh mặc định</label>
             <input class="form-control" name="default_branch" value="{{ form.default_branch or 'main' }}" placeholder="main">
           </div>
           <div class="col-md-3 github-only advanced-github" style="display:{{ 'block' if form.source_type == 'github' else 'none' }};">
@@ -64,30 +64,30 @@
             <input class="form-control" name="build_context" value="{{ form.build_context or '.' }}" placeholder=".">
           </div>
           <div class="col-md-3 github-only" style="display:{{ 'block' if form.source_type == 'github' else 'none' }};">
-            <label class="form-label">Dockerfile path</label>
+            <label class="form-label">Đường dẫn Dockerfile</label>
             <input class="form-control" name="dockerfile_path" value="{{ form.dockerfile_path or 'Dockerfile' }}" placeholder="Dockerfile">
           </div>
           <div class="col-md-4 github-only" style="display:{{ 'block' if form.source_type == 'github' else 'none' }};">
-            <label class="form-label">Deployment profile</label>
+            <label class="form-label">Cấu hình triển khai</label>
             <select class="form-select" name="runtime_profile">
-              {% for value, label in [('auto','Tự nhận diện'),('dockerfile','Dockerfile'),('static','Static web'),('php','PHP/Apache'),('node','Node.js'),('python','Python'),('java','Java'),('go','Go'),('custom','Custom Dockerfile')] %}
+              {% for value, label in [('auto','Tự nhận diện'),('dockerfile','Dockerfile'),('static','Web tĩnh'),('php','PHP/Apache'),('node','Node.js'),('python','Python'),('java','Java'),('go','Go'),('custom','Dockerfile tùy chỉnh')] %}
               <option value="{{ value }}" {{ 'selected' if (form.runtime_profile or 'auto') == value else '' }}>{{ label }}</option>
               {% endfor %}
             </select>
           </div>
           <div class="col-12 github-only" id="repository-analysis-result" style="display:none;"></div>
           <div class="col-md-4 github-only advanced-github" style="display:{{ 'block' if form.source_type == 'github' else 'none' }};">
-            <label class="form-label">Deployment mode</label>
+            <label class="form-label">Chế độ triển khai</label>
             <select class="form-select" name="deployment_mode">
-              <option value="production" {{ 'selected' if form.deployment_mode != 'development' else '' }}>Production</option>
-              <option value="development" {{ 'selected' if form.deployment_mode == 'development' else '' }}>Development</option>
+              <option value="production" {{ 'selected' if form.deployment_mode != 'development' else '' }}>Vận hành (Production)</option>
+              <option value="development" {{ 'selected' if form.deployment_mode == 'development' else '' }}>Thử nghiệm (Development)</option>
             </select>
           </div>
           <div class="col-md-8 github-only advanced-github" style="display:{{ 'block' if form.source_type == 'github' else 'none' }};">
             <div class="form-check mt-4">
               <input class="form-check-input" type="checkbox" name="development_fallback_enabled" id="development-fallback"
                      {{ 'checked' if form.development_fallback_enabled else '' }}>
-              <label class="form-check-label" for="development-fallback">Cho phép Development fallback</label>
+              <label class="form-check-label" for="development-fallback">Cho phép triển khai dự phòng khi thử nghiệm</label>
             </div>
           </div>
           <div class="col-md-6">
@@ -139,7 +139,7 @@
                    value="{{ form.database_name or '' }}" placeholder="Tự động theo tên application">
           </div>
           <div class="col-md-4">
-            <label class="form-label">Username</label>
+            <label class="form-label">Tên người dùng</label>
             <input class="form-control database-input" name="database_username"
                    value="{{ form.database_username or 'app' }}" placeholder="app">
           </div>
@@ -241,7 +241,7 @@
     <div class="card soft-card">
       <div class="card-body p-4">
         <div class="d-flex justify-content-between align-items-center mb-3">
-          <h5 class="mb-0">Services</h5>
+          <h5 class="mb-0">Dịch vụ</h5>
           <button type="button" class="btn btn-outline-primary btn-sm" id="add-service-btn">+ Thêm service</button>
         </div>
         {% if form.getlist is defined %}
@@ -293,21 +293,21 @@
                   </select>
                 </div>
                 <div class="col-md-4 github-only-service">
-                  <label class="form-label">Runtime profile</label>
+                  <label class="form-label">Cấu hình chạy</label>
                   <select class="form-select service-runtime-profile" name="service_runtime_profiles">
                     <option value="auto">Tự nhận diện</option>
                     <option value="dockerfile">Dockerfile</option>
-                    <option value="static">Static web</option>
+                    <option value="static">Web tĩnh</option>
                     <option value="php">PHP/Apache</option>
                     <option value="node">Node.js</option>
                     <option value="python">Python</option>
                     <option value="java">Java</option>
                     <option value="go">Go</option>
-                    <option value="custom">Custom Dockerfile</option>
+                    <option value="custom">Dockerfile tùy chỉnh</option>
                   </select>
                 </div>
                 <div class="col-md-4">
-                  <label class="form-label">Managed database</label>
+                  <label class="form-label">Cơ sở dữ liệu được quản lý</label>
                   <select class="form-select service-database-binding" name="service_database_bindings">
                     <option value="off">Không kết nối</option>
                     <option value="on">Inject biến DB_*</option>
@@ -322,17 +322,17 @@
                   <input class="form-control service-dockerfile" name="service_dockerfile_paths" value="Dockerfile" placeholder="frontend/Dockerfile">
                 </div>
                 <div class="col-md-3">
-                  <label class="form-label">Port</label>
+                  <label class="form-label">Cổng</label>
                   <input class="form-control service-port" type="number" name="service_ports" value="80" required>
                 </div>
                 <div class="col-md-3">
-                  <label class="form-label">Replicas</label>
+                  <label class="form-label">Số bản sao</label>
                   <input class="form-control service-replicas" type="number" min="1" name="service_replicas" value="1">
                 </div>
                 <div class="col-md-3">
                   <label class="form-label">Truy cập</label>
                   <select class="form-select service-public" name="service_publics">
-                    <option value="on">Public HTTPS</option>
+                    <option value="on">Công khai qua HTTPS</option>
                     <option value="off">Chỉ nội bộ</option>
                   </select>
                 </div>
@@ -356,7 +356,7 @@
                     </div>
                   </div>
                   <details>
-                    <summary class="small text-primary">Custom domain (không bắt buộc)</summary>
+                    <summary class="small text-primary">Tên miền riêng (không bắt buộc)</summary>
                     <div class="mt-2">
                       <label class="form-label">Tên miền riêng</label>
                       <input class="form-control service-ingress-host" name="service_ingress_hosts" placeholder="app.tenmiencuaban.com">
@@ -365,20 +365,20 @@
                   </details>
                 </div>
                 <div class="col-md-4">
-                  <label class="form-label">Health probe</label>
+                  <label class="form-label">Kiểm tra sức khỏe</label>
                   <select class="form-select service-probe-mode" name="service_probe_modes">
                     <option value="tcp">TCP (khuyến nghị mặc định)</option>
-                    <option value="http">HTTP path</option>
+                    <option value="http">Đường dẫn HTTP</option>
                     <option value="off">Tắt</option>
                   </select>
                 </div>
                 <div class="col-md-8 service-health-path-field">
-                  <label class="form-label">Health path</label>
+                  <label class="form-label">Đường dẫn kiểm tra</label>
                   <input class="form-control service-health-path" name="service_health_paths" value="/" placeholder="/health">
                   <div class="form-text">Chỉ dùng khi chọn HTTP; nên là endpoint trả 2xx/3xx.</div>
                 </div>
                 <div class="col-12">
-                  <label class="form-label">Environment variables</label>
+                  <label class="form-label">Biến môi trường</label>
                   <textarea class="form-control service-env" name="service_envs" rows="3" placeholder="KEY=value&#10;API_URL=https://example.com"></textarea>
                 </div>
               </div>

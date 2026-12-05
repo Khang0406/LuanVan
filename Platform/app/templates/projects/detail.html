@@ -4,14 +4,14 @@
 <div class="d-flex justify-content-between align-items-start mb-4">
   <div>
     <h1>{{ project.name }}</h1>
-    <div class="text-muted"><code>{{ project.slug }}</code> · {{ project.status }}</div>
+    <div class="text-muted"><code>{{ project.slug }}</code> · {{ {'Active': 'Đang hoạt động', 'Archived': 'Đã lưu trữ'}.get(project.status, project.status) }}</div>
     <p class="mt-2">{{ project.description or 'Chưa có mô tả.' }}</p>
   </div>
   <form method="post" action="{{ url_for('projects.project_select') }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <input type="hidden" name="project_id" value="{{ project.id }}">
-    <button class="btn btn-outline-primary" type="submit">Chọn project này</button>
-    <a class="btn btn-outline-dark" href="{{ url_for('projects.project_tokens', project_id=project.id) }}">API Tokens</a>
+    <button class="btn btn-outline-primary" type="submit">Chọn dự án này</button>
+    <a class="btn btn-outline-dark" href="{{ url_for('projects.project_tokens', project_id=project.id) }}">API token</a>
     <a class="btn btn-outline-success" href="{{ url_for('projects.project_subscription', project_id=project.id) }}">Gói & quota</a>
   </form>
 </div>
@@ -22,7 +22,7 @@
     <h5>Thêm thành viên hiện có</h5>
     <form class="row g-2" method="post" action="{{ url_for('projects.project_member_add', project_id=project.id) }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      <div class="col-md-6"><input class="form-control" name="identity" placeholder="Username hoặc email" required></div>
+      <div class="col-md-6"><input class="form-control" name="identity" placeholder="Tên đăng nhập hoặc email" required></div>
       <div class="col-md-3">
         <select class="form-select" name="role" required>
           {% for role in roles %}<option value="{{ role.key }}" {{ 'selected' if role.key == 'developer' else '' }}>{{ role.name }}</option>{% endfor %}
@@ -30,23 +30,23 @@
       </div>
       <div class="col-md-3"><button class="btn btn-primary w-100" type="submit">Thêm thành viên</button></div>
     </form>
-    <div class="form-text">Tài khoản phải tồn tại và đã xác minh. Developer là mặc định; Viewer chỉ được xem.</div>
+    <div class="form-text">Tài khoản phải tồn tại và đã xác minh. Thành viên phát triển là mặc định; người xem chỉ được xem.</div>
 
     {% if transfer_candidates %}
     <hr class="my-4">
-    <h5>Chuyển quyền Owner</h5>
+    <h5>Chuyển quyền chủ dự án</h5>
     <form class="row g-2" method="post" action="{{ url_for('projects.project_transfer_ownership', project_id=project.id) }}" onsubmit="return confirm('Owner hiện tại sẽ trở thành Developer. Tiếp tục?');">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <div class="col-md-5">
         <select class="form-select" name="membership_id" required>
-          <option value="" selected disabled>Chọn thành viên Active</option>
+          <option value="" selected disabled>Chọn thành viên đang hoạt động</option>
           {% for membership in transfer_candidates %}<option value="{{ membership.id }}">{{ membership.user.username }} ({{ membership.user.email }})</option>{% endfor %}
         </select>
       </div>
       <div class="col-md-4"><input class="form-control" type="password" name="password" placeholder="Mật khẩu hiện tại của bạn" autocomplete="current-password" required></div>
-      <div class="col-md-3"><button class="btn btn-outline-danger w-100" type="submit">Chuyển Owner</button></div>
+      <div class="col-md-3"><button class="btn btn-outline-danger w-100" type="submit">Chuyển quyền</button></div>
     </form>
-    <div class="form-text">Project luôn có đúng một Owner. Owner cũ trở thành Developer.</div>
+    <div class="form-text">Dự án luôn có đúng một chủ sở hữu. Chủ cũ trở thành thành viên phát triển.</div>
     {% endif %}
   </div>
 </div>
@@ -57,27 +57,27 @@
     <div class="p-4 pb-2"><h5>Thành viên</h5></div>
     <div class="table-responsive">
       <table class="table table-hover mb-0">
-        <thead><tr><th>User</th><th>Email</th><th>Role</th><th>Trạng thái</th><th>Tham gia</th><th class="text-end">Thao tác</th></tr></thead>
+        <thead><tr><th>Người dùng</th><th>Email</th><th>Vai trò</th><th>Trạng thái</th><th>Tham gia</th><th class="text-end">Thao tác</th></tr></thead>
         <tbody>
           {% for membership in project.memberships|sort(attribute='created_at') %}
           <tr>
-            <td>{{ membership.user.username }} {% if membership.user_id == project.owner_user_id %}<span class="badge bg-primary">Owner</span>{% endif %}</td>
+            <td>{{ membership.user.username }} {% if membership.user_id == project.owner_user_id %}<span class="badge bg-primary">Chủ dự án</span>{% endif %}</td>
             <td>{{ membership.user.email or '-' }}</td>
             <td>
               {% if membership.user_id == project.owner_user_id %}
-              <span class="badge bg-primary">Owner</span>
+              <span class="badge bg-primary">Chủ dự án</span>
               {% elif can_manage %}
               <form class="d-flex gap-1" method="post" action="{{ url_for('projects.project_member_role', project_id=project.id, membership_id=membership.id) }}">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <select class="form-select form-select-sm" name="role">
-                  {% if membership.role.key not in ['developer', 'viewer'] %}<option selected disabled>{{ membership.role.name }} (legacy)</option>{% endif %}
+                  {% if membership.role.key not in ['developer', 'viewer'] %}<option selected disabled>{{ membership.role.name }} (vai trò cũ)</option>{% endif %}
                   {% for role in roles %}<option value="{{ role.key }}" {{ 'selected' if membership.role_id == role.id else '' }}>{{ role.name }}</option>{% endfor %}
                 </select>
                 <button class="btn btn-sm btn-outline-primary" type="submit">Lưu</button>
               </form>
               {% else %}{{ membership.role.name }}{% endif %}
             </td>
-            <td><span class="badge bg-{{ 'success' if membership.status == 'Active' else 'secondary' }}">{{ membership.status }}</span></td>
+            <td><span class="badge bg-{{ 'success' if membership.status == 'Active' else 'secondary' }}">{{ {'Active': 'Đang hoạt động', 'Disabled': 'Đã vô hiệu hóa'}.get(membership.status, membership.status) }}</span></td>
             <td>{{ membership.created_at.strftime('%d/%m/%Y %H:%M') if membership.created_at else '-' }}</td>
             <td class="text-end">
               {% if can_manage and membership.user_id != project.owner_user_id %}

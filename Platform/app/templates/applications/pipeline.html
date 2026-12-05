@@ -1,20 +1,20 @@
 {% extends 'base.html' %}{% block content %}
 <div class="d-flex justify-content-between align-items-center mb-4">
   <div>
-    <h1>Pipeline History — {{ app.name }}</h1>
+    <h1>Lịch sử Pipeline — {{ app.name }}</h1>
     <p class="text-muted mb-0">Tất cả các lần chạy pipeline CI/CD</p>
   </div>
   <div class="d-flex gap-2">
-    <a class="btn btn-outline-secondary" href="{{ url_for('ui.application_detail', application_id=app.id) }}">Back to Application</a>
+    <a class="btn btn-outline-secondary" href="{{ url_for('ui.application_detail', application_id=app.id) }}">Quay lại ứng dụng</a>
     {% if has_project_permission('deployment:execute') %}<form method="post" action="{{ url_for('ui.application_pipeline_trigger', application_id=app.id) }}">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      <button class="btn btn-success" type="submit">Run Pipeline</button>
+      <button class="btn btn-success" type="submit">Chạy Pipeline</button>
     </form>{% endif %}
   </div>
 </div>
 
 {% if not runs %}
-<div class="alert alert-info">Chưa có pipeline run nào. Nhấn "Run Pipeline" để bắt đầu!</div>
+<div class="alert alert-info">Chưa có lần chạy Pipeline nào. Nhấn “Chạy Pipeline” để bắt đầu.</div>
 {% endif %}
 
 <div data-log-pager data-page-size="20">
@@ -25,29 +25,29 @@
       <strong>{{ run.id }}</strong>
       <span class="text-muted ms-2">{{ run.created_at }}</span>
     </div>
-    <span class="badge text-bg-{{ 'success' if run.status == 'Success' else ('danger' if run.status == 'Failed' else 'info') }}">{{ run.status }}</span>
+    <span class="badge text-bg-{{ 'success' if run.status == 'Success' else ('danger' if run.status == 'Failed' else 'info') }}">{{ {'Success': 'Thành công', 'Failed': 'Thất bại', 'Running': 'Đang chạy', 'Queued': 'Đang chờ', 'Interrupted': 'Bị gián đoạn', 'DevelopmentFallback': 'Dự phòng thử nghiệm'}.get(run.status, run.status) }}</span>
     {% if run.status in ['Failed', 'Interrupted'] %}
     {% if has_project_permission('deployment:execute') %}<form class="d-inline ms-2" method="post" action="{{ url_for('ui.application_pipeline_retry', application_id=app.id, pipeline_run_id=run.id) }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      <button class="btn btn-outline-warning btn-sm" type="submit">Retry</button>
+      <button class="btn btn-outline-warning btn-sm" type="submit">Chạy lại</button>
     </form>{% endif %}
     {% endif %}
   </div>
   <div class="card-body p-3">
     <div class="small mb-3">
-      <strong>Trigger:</strong> {{ run.trigger_type or 'Manual' }} ·
-      <strong>Repository:</strong> {{ run.repository or app.github_url or '-' }} ·
-      <strong>Branch:</strong> {{ run.branch or app.default_branch or '-' }} ·
+      <strong>Nguồn kích hoạt:</strong> {{ {'Manual': 'Thủ công', 'GitPush': 'Push GitHub', 'Webhook': 'Webhook'}.get(run.trigger_type, run.trigger_type or 'Thủ công') }} ·
+      <strong>Kho mã nguồn:</strong> {{ run.repository or app.github_url or '-' }} ·
+      <strong>Nhánh:</strong> {{ run.branch or app.default_branch or '-' }} ·
       <strong>Commit:</strong> <code>{{ run.commit_sha or '-' }}</code>
     </div>
     <div class="table-responsive">
       <table class="table table-sm align-middle mb-0">
         <thead>
           <tr>
-            <th style="width: 15%">Stage</th>
-            <th style="width: 12%">Status</th>
-            <th>Message</th>
-            <th style="width: 22%">Time</th>
+            <th style="width: 15%">Bước</th>
+            <th style="width: 12%">Trạng thái</th>
+            <th>Thông báo</th>
+            <th style="width: 22%">Thời gian</th>
           </tr>
         </thead>
         <tbody>
@@ -55,7 +55,7 @@
           <tr>
             <td><strong>{{ stage.name }}</strong></td>
             <td>
-              <span class="badge text-bg-{{ 'success' if stage.status == 'Done' else ('danger' if stage.status == 'Failed' else ('warning' if stage.status in ['Pending','Planned','Waiting'] else ('info' if stage.status == 'Running' else 'secondary'))) }}">{{ stage.status }}</span>
+              <span class="badge text-bg-{{ 'success' if stage.status == 'Done' else ('danger' if stage.status == 'Failed' else ('warning' if stage.status in ['Pending','Planned','Waiting'] else ('info' if stage.status == 'Running' else 'secondary'))) }}">{{ {'Done': 'Hoàn tất', 'Failed': 'Thất bại', 'Pending': 'Đang chờ', 'Planned': 'Đã lên kế hoạch', 'Waiting': 'Chờ xử lý', 'Running': 'Đang chạy', 'Skipped': 'Đã bỏ qua', 'Interrupted': 'Bị gián đoạn'}.get(stage.status, stage.status) }}</span>
             </td>
             <td class="small">{{ stage.message }}</td>
             <td class="small text-muted">

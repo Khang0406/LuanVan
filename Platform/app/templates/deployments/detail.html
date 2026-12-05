@@ -1,5 +1,5 @@
 {% extends 'base.html' %}{% block content %}
-<h1>Deployment Management</h1>
+<h1>Quản lý triển khai</h1>
 <p class="text-muted">Giao diện quản lý rollout, replicas, endpoint và trạng thái pod.</p>
 <div class="row g-4">
   <div class="col-lg-8">
@@ -10,10 +10,10 @@
           <thead>
             <tr>
               <th>App</th>
-              <th>Status</th>
-              <th>Replicas</th>
-              <th>Endpoint</th>
-              <th>Actions</th>
+              <th>Trạng thái</th>
+              <th>Bản sao</th>
+              <th>Điểm truy cập</th>
+              <th>Thao tác</th>
             </tr>
           </thead>
           <tbody>
@@ -44,7 +44,7 @@
   <div class="col-lg-4">
     <div class="card soft-card">
       <div class="card-body p-4">
-        <h4>Rollout status</h4>
+        <h4>Trạng thái rollout</h4>
         <pre class="bg-light p-3 rounded">deployment/student-portal
   image: ghcr.io/team/student:1.2.0
   ready: 4/4

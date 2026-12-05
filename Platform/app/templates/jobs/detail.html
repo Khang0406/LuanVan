@@ -1,7 +1,7 @@
 {% extends 'base.html' %}{% block content %}
 <div class="d-flex justify-content-between align-items-start mb-4">
   <div>
-    <h1>Job Logs</h1>
+    <h1>Nhật ký tác vụ</h1>
     <p class="text-muted mb-0">Lịch sử job thật từ SSH, Ansible, K3s, Kubectl và CI/CD pipeline.</p>
   </div>
   <span class="badge text-bg-light">{{ jobs|length }} job(s)</span>
@@ -45,7 +45,7 @@
         {% if selected_job.steps %}
         <div class="table-responsive mb-3">
           <table class="table table-sm align-middle">
-            <thead><tr><th>Step</th><th>Status</th><th>Message</th><th>Time</th></tr></thead>
+            <thead><tr><th>Bước</th><th>Trạng thái</th><th>Thông báo</th><th>Thời gian</th></tr></thead>
             <tbody>
               {% for step in selected_job.steps %}
               <tr>

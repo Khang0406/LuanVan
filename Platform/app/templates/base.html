@@ -12,27 +12,27 @@
   <aside class="sidebar">
     <div class="brand">
       <div class="brand-mark">CP</div>
-      <div><strong>CICT Platform</strong><small>Management Dashboard</small></div>
+      <div><strong>CICT Platform</strong><small>Quản trị hạ tầng</small></div>
     </div>
     <input class="sidebar-toggle" type="checkbox" id="sidebar-toggle" aria-label="Mở menu điều hướng">
     <label class="sidebar-toggle-label" for="sidebar-toggle">Mở menu</label>
     <nav class="nav flex-column gap-1" aria-label="Điều hướng chính">
-      <a class="nav-link{{ ' active' if request.path == url_for('dashboard') else '' }}" href="{{ url_for('dashboard') }}">Dashboard</a>
+      <a class="nav-link{{ ' active' if request.path == url_for('dashboard') else '' }}" href="{{ url_for('dashboard') }}">Tổng quan</a>
       {% if current_user.is_authenticated and current_user.is_admin %}
-      <a class="nav-link{{ ' active' if request.path.startswith('/servers') else '' }}" href="{{ url_for('ui.servers') }}">Server Inventory</a>
-      <a class="nav-link{{ ' active' if request.path.startswith('/clusters') else '' }}" href="{{ url_for('ui.clusters') }}">Kubernetes Setup</a>
+      <a class="nav-link{{ ' active' if request.path.startswith('/servers') else '' }}" href="{{ url_for('ui.servers') }}">Máy chủ</a>
+      <a class="nav-link{{ ' active' if request.path.startswith('/clusters') else '' }}" href="{{ url_for('ui.clusters') }}">Cụm Kubernetes</a>
       {% endif %}
-      <a class="nav-link{{ ' active' if request.path.startswith('/projects') else '' }}" href="{{ url_for('projects.project_list') }}">Projects</a>
-      <a class="nav-link{{ ' active' if request.path.startswith('/applications') else '' }}" href="{{ url_for('ui.applications') }}">Applications</a>
+      <a class="nav-link{{ ' active' if request.path.startswith('/projects') else '' }}" href="{{ url_for('projects.project_list') }}">Dự án</a>
+      <a class="nav-link{{ ' active' if request.path.startswith('/applications') else '' }}" href="{{ url_for('ui.applications') }}">Ứng dụng</a>
       <a class="nav-link{{ ' active' if request.path.startswith('/cicd') else '' }}" href="{{ url_for('ui.cicd') }}">CI/CD</a>
-      {% if has_project_permission('monitoring:read') %}<a class="nav-link{{ ' active' if request.path.startswith('/monitoring') else '' }}" href="{{ url_for('ui.monitoring') }}">Monitoring</a>{% endif %}
-      <a class="nav-link{{ ' active' if request.path.startswith('/jobs') else '' }}" href="{{ url_for('ui.jobs') }}">Job Logs</a>
+      {% if has_project_permission('monitoring:read') %}<a class="nav-link{{ ' active' if request.path.startswith('/monitoring') else '' }}" href="{{ url_for('ui.monitoring') }}">Giám sát</a>{% endif %}
+      <a class="nav-link{{ ' active' if request.path.startswith('/jobs') else '' }}" href="{{ url_for('ui.jobs') }}">Nhật ký tác vụ</a>
       {% if current_user.is_authenticated and (current_user.is_admin or has_project_permission('audit:read')) %}
-      <a class="nav-link{{ ' active' if request.path.startswith('/audit') else '' }}" href="{{ url_for('ui.audit') }}">Audit Log</a>
+      <a class="nav-link{{ ' active' if request.path.startswith('/audit') else '' }}" href="{{ url_for('ui.audit') }}">Nhật ký kiểm toán</a>
       {% endif %}
       {% if current_user.is_authenticated and current_user.is_admin %}
-      <a class="nav-link{{ ' active' if request.path.startswith('/admin/users') else '' }}" href="{{ url_for('admin.user_list') }}">User Management</a>
-      <a class="nav-link{{ ' active' if request.path.startswith('/admin/subscriptions') else '' }}" href="{{ url_for('admin.subscription_requests') }}">Subscriptions</a>
+      <a class="nav-link{{ ' active' if request.path.startswith('/admin/users') else '' }}" href="{{ url_for('admin.user_list') }}">Người dùng</a>
+      <a class="nav-link{{ ' active' if request.path.startswith('/admin/subscriptions') else '' }}" href="{{ url_for('admin.subscription_requests') }}">Gói sử dụng</a>
       {% endif %}
     </nav>
   </aside>
@@ -72,7 +72,7 @@
           {% for category, message in messages %}
             <div class="alert alert-{{ category }} alert-dismissible fade show" role="alert">
               {{ message }}
-              <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+              <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Đóng"></button>
             </div>
           {% endfor %}
         {% endif %}

@@ -1,7 +1,7 @@
 {% extends 'base.html' %}
 {% block title %}Subscription Management - CICT Platform{% endblock %}
 {% block content %}
-<div class="page-header mb-4"><h1>Subscription Management</h1><p class="text-muted">Duyệt yêu cầu và cấp hạn mức cho từng project.</p></div>
+<div class="page-header mb-4"><h1>Quản lý gói sử dụng</h1><p class="text-muted">Duyệt yêu cầu và cấp hạn mức cho từng dự án.</p></div>
 
 <div class="card soft-card mb-4"><div class="card-body p-0"><div class="p-4 pb-2"><h5>Yêu cầu thay đổi gói</h5></div><div class="table-responsive"><table class="table mb-0"><thead><tr><th>Project</th><th>Người gửi</th><th>Gói</th><th>Lý do</th><th>Trạng thái</th><th style="min-width:300px">Xử lý</th></tr></thead><tbody>
 {% for item in requests %}<tr><td>{{ item.project.name }}</td><td>{{ item.requested_by.username if item.requested_by else '-' }}</td><td>{{ item.requested_plan.name }}</td><td>{{ item.reason }}</td><td><span class="badge bg-{{ 'warning text-dark' if item.status == 'Pending' else 'success' if item.status == 'Approved' else 'secondary' }}">{{ item.status }}</span></td><td>{% if item.status == 'Pending' %}<form method="post" action="{{ url_for('admin.subscription_request_review', request_id=item.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input class="form-control form-control-sm mb-1" name="admin_note" placeholder="Ghi chú / lý do từ chối"><button class="btn btn-sm btn-success" name="decision" value="approve">Duyệt</button> <button class="btn btn-sm btn-outline-danger" name="decision" value="reject">Từ chối</button></form>{% else %}{{ item.admin_note or '-' }}{% endif %}</td></tr>

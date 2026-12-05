@@ -82,7 +82,7 @@
 
 <div class="dashboard-section-heading">
   <div>
-    <span class="dashboard-eyebrow dashboard-eyebrow-muted">WORKSPACE</span>
+    <span class="dashboard-eyebrow dashboard-eyebrow-muted">KHÔNG GIAN LÀM VIỆC</span>
     <h2>Tổng quan hoạt động</h2>
   </div>
   <span class="dashboard-section-note">Các bước vận hành chính</span>
@@ -139,18 +139,18 @@
       {% if current_user.is_admin %}
       <a class="dashboard-shortcut" href="{{ url_for('ui.servers') }}">
         <span class="dashboard-shortcut-mark shortcut-mark-blue" aria-hidden="true">S</span>
-        <span><strong>Server Inventory</strong><small>Máy chủ và kết nối</small></span>
+        <span><strong>Máy chủ</strong><small>Máy chủ và kết nối</small></span>
         <span class="dashboard-shortcut-arrow" aria-hidden="true">&rarr;</span>
       </a>
       <a class="dashboard-shortcut" href="{{ url_for('ui.clusters') }}">
         <span class="dashboard-shortcut-mark shortcut-mark-green" aria-hidden="true">K</span>
-        <span><strong>Kubernetes Setup</strong><small>Cluster và node</small></span>
+        <span><strong>Cụm Kubernetes</strong><small>Cụm và node</small></span>
         <span class="dashboard-shortcut-arrow" aria-hidden="true">&rarr;</span>
       </a>
       {% endif %}
       <a class="dashboard-shortcut" href="{{ url_for('ui.applications') }}">
         <span class="dashboard-shortcut-mark shortcut-mark-violet" aria-hidden="true">A</span>
-        <span><strong>Applications</strong><small>Ứng dụng trong project</small></span>
+        <span><strong>Ứng dụng</strong><small>Ứng dụng trong dự án</small></span>
         <span class="dashboard-shortcut-arrow" aria-hidden="true">&rarr;</span>
       </a>
       <a class="dashboard-shortcut" href="{{ url_for('ui.cicd') }}">
