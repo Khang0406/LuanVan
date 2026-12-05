@@ -2,51 +2,6 @@
 <h1>Lịch sử Pipeline</h1>
 <p class="text-muted">Theo dõi các lần chạy và sự kiện triển khai; cấu hình và thao tác chi tiết nằm trong từng ứng dụng.</p>
 
-{% if current_user.is_admin %}
-<div class="card soft-card mb-4" id="platform-registry">
-  <div class="card-body p-4">
-    <div class="d-flex justify-content-between align-items-start gap-3 mb-3">
-      <div>
-        <h4 class="mb-1">Registry dùng chung của nền tảng</h4>
-        <p class="text-muted mb-0">
-          Cấu hình một lần; mọi ứng dụng mặc định dùng thông tin đăng nhập này để push image.
-          Token không được hiển thị lại hoặc lưu trong nhật ký Pipeline, tác vụ và kiểm toán.
-        </p>
-      </div>
-      {% if platform_registry.configured %}
-      <span class="badge text-bg-success">Đã cấu hình</span>
-      {% else %}
-      <span class="badge text-bg-warning">Chưa cấu hình</span>
-      {% endif %}
-    </div>
-    {% if platform_registry.configured %}
-    <div class="alert alert-success py-2">
-      Đang dùng <strong>{{ platform_registry.registry }}</strong> /
-      <strong>{{ platform_registry.username }}</strong>. Nhập PAT mới bên dưới để thay thế.
-    </div>
-    {% endif %}
-    <form method="post" action="{{ url_for('ui.platform_registry_credential') }}" class="row g-3">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      <div class="col-md-4">
-        <label class="form-label">Registry</label>
-        <input class="form-control" name="registry_url" value="{{ platform_registry.registry or 'docker.io' }}" required>
-      </div>
-      <div class="col-md-4">
-        <label class="form-label">Tên người dùng / tổ chức</label>
-        <input class="form-control" name="registry_username" value="{{ platform_registry.username }}" autocomplete="username" required>
-      </div>
-      <div class="col-md-4">
-        <label class="form-label">PAT / OAT mới</label>
-        <input class="form-control" type="password" name="registry_credential" autocomplete="new-password" required>
-      </div>
-      <div class="col-12">
-        <button class="btn btn-primary" type="submit">Lưu thông tin đăng nhập chung</button>
-      </div>
-    </form>
-  </div>
-</div>
-{% endif %}
-
 <div class="row g-3 mb-4">
   {% for label, value, color in [('Tổng số', stats.total, 'primary'), ('Đang chạy / Chờ', stats.running, 'info'), ('Thất bại', stats.failed, 'danger'), ('Thành công', stats.success, 'success')] %}
   <div class="col-md-3"><div class="card soft-card"><div class="card-body">

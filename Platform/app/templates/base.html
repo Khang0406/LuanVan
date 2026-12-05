@@ -33,6 +33,7 @@
       {% if current_user.is_authenticated and current_user.is_admin %}
       <a class="nav-link{{ ' active' if request.path.startswith('/admin/users') else '' }}" href="{{ url_for('admin.user_list') }}">Người dùng</a>
       <a class="nav-link{{ ' active' if request.path.startswith('/admin/subscriptions') else '' }}" href="{{ url_for('admin.subscription_requests') }}">Gói sử dụng</a>
+      <a class="nav-link{{ ' active' if request.path.startswith('/admin/registry') else '' }}" href="{{ url_for('ui.platform_registry_settings') }}">Cấu hình Registry</a>
       {% endif %}
     </nav>
   </aside>

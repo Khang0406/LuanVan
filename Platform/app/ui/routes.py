@@ -1095,11 +1095,21 @@ def cicd():
         events=events,
         runs=runs,
         stats=stats,
+    )
+
+
+@ui_bp.get("/admin/registry")
+@login_required
+@role_required("Admin")
+def platform_registry_settings():
+    return render_template(
+        "admin/registry.html",
         platform_registry=registry_credential_status({}),
     )
 
 
 @ui_bp.post("/cicd/registry-credential")
+@ui_bp.post("/admin/registry")
 @login_required
 @role_required("Admin")
 def platform_registry_credential():
@@ -1109,8 +1119,8 @@ def platform_registry_credential():
     username = request.form.get("registry_username", "").strip().lower()
     credential = request.form.get("registry_credential", "")
     if not username or not credential:
-        flash("Registry username và PAT/token không được để trống.", "danger")
-        return redirect(url_for("ui.cicd") + "#platform-registry")
+        flash("Tên người dùng Registry và PAT/token không được để trống.", "danger")
+        return redirect(url_for("ui.platform_registry_settings") + "#platform-registry")
     try:
         save_registry_credential(
             PLATFORM_DEFAULT_REFERENCE,
@@ -1139,7 +1149,7 @@ def platform_registry_credential():
             metadata={"registry": registry_url, "username": username},
         )
         flash(str(exc), "danger")
-    return redirect(url_for("ui.cicd") + "#platform-registry")
+    return redirect(url_for("ui.platform_registry_settings") + "#platform-registry")
 
 
 def _get_monitoring_data(user: Any | None = None) -> dict[str, Any]:
