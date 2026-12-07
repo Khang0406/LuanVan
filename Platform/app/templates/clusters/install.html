@@ -2,16 +2,6 @@
 <h1>Trình cài đặt Kubernetes bằng Ansible</h1>
 <p class="text-muted">Chọn master/worker, dry-run để kiểm tra inventory, sau đó chạy playbook cài K3s từ xa.</p>
 
-{% with messages = get_flashed_messages(with_categories=true) %}
-  {% if messages %}
-    <div class="mb-3">
-      {% for category, message in messages %}
-        <div class="alert alert-{{ category }} mb-2">{{ message }}</div>
-      {% endfor %}
-    </div>
-  {% endif %}
-{% endwith %}
-
 <div class="row g-4">
   <div class="col-lg-8">
     <div class="card soft-card">
@@ -112,9 +102,6 @@
     <div class="card soft-card mt-3">
       <div class="card-body p-4">
         <h4>Kết quả</h4>
-        {% if result_message %}
-          <p class="text-muted">{{ result_message }}</p>
-        {% endif %}
         {% set result_lines = result_output.split('\n') %}
         <pre class="log-panel mb-0" data-log-output data-log-source="cluster-log-source" data-page-size="20">{{ result_lines[-20:]|join('\n') }}</pre>
         <script type="application/json" id="cluster-log-source">{{ result_output|tojson }}</script>

@@ -7,16 +7,6 @@
   {% if has_project_permission('application:create') %}<a class="btn btn-primary" href="{{ url_for('ui.application_form') }}">+ Tạo ứng dụng</a>{% endif %}
 </div>
 
-{% with messages = get_flashed_messages(with_categories=true) %}
-  {% if messages %}
-    <div class="mb-3">
-      {% for category, message in messages %}
-        <div class="alert alert-{{ category }} mb-2" style="white-space: pre-wrap;">{{ message }}</div>
-      {% endfor %}
-    </div>
-  {% endif %}
-{% endwith %}
-
 <div class="row g-4">
   {% for app in applications %}
   <div class="col-lg-4">

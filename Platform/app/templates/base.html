@@ -79,30 +79,7 @@
       {% if request.endpoint == 'ui.monitoring' %}
       <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
       {% endif %}
-      {% with messages = get_flashed_messages(with_categories=true) %}
-        {% if messages %}
-          {% if request.path.startswith('/servers') %}
-          <div class="server-toast-stack" aria-live="polite">
-            {% for category, message in messages %}
-            <div class="toast show server-toast server-toast-{{ category }}" role="{{ 'alert' if category == 'danger' else 'status' }}" aria-atomic="true">
-              <div class="toast-header">
-                <strong class="me-auto">{{ {'success': 'Thành công', 'danger': 'Không thành công', 'warning': 'Lưu ý', 'info': 'Thông tin'}.get(category, 'Thông báo') }}</strong>
-                <button type="button" class="btn-close" data-bs-dismiss="toast" aria-label="Đóng"></button>
-              </div>
-              <div class="toast-body">{{ message }}</div>
-            </div>
-            {% endfor %}
-          </div>
-          {% else %}
-          {% for category, message in messages %}
-            <div class="alert alert-{{ category }} alert-dismissible fade show" role="alert">
-              {{ message }}
-              <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Đóng"></button>
-            </div>
-          {% endfor %}
-          {% endif %}
-        {% endif %}
-      {% endwith %}
+      {% include '_flash_toasts.html' %}
       {% block content %}{% endblock %}
     </main>
   </section>
@@ -110,16 +87,5 @@
 {% block scripts %}{% endblock %}
 <script src="{{ url_for('static', filename='js/log-pagination.js') }}"></script>
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
-<script>
-  document.querySelectorAll('.server-toast-success').forEach((element) => {
-    window.setTimeout(() => {
-      if (window.bootstrap?.Toast) {
-        bootstrap.Toast.getOrCreateInstance(element).hide();
-      } else {
-        element.remove();
-      }
-    }, 6500);
-  });
-</script>
 </body>
 </html>

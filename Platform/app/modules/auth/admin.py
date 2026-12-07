@@ -65,7 +65,9 @@ def user_reset(user_id):
         "SUCCESS",
         f"Admin reset mật khẩu cho {user.username}; toàn bộ phiên cũ đã bị thu hồi.",
     )
-    flash(f"Đã reset mật khẩu của {user.username}. Mật khẩu mới: {new_password}", "success")
+    # This is the only display of the generated password; keep the popup open
+    # until the admin dismisses it.
+    flash(f"Đã reset mật khẩu của {user.username}. Mật khẩu mới: {new_password}", "info")
     return redirect(url_for("admin.user_list"))
 
 
