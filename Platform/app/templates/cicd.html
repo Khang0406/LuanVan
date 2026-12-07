@@ -1,6 +1,10 @@
 {% extends 'base.html' %}{% block content %}
 <h1>Lịch sử Pipeline</h1>
 <p class="text-muted">Theo dõi các lần chạy và sự kiện triển khai; cấu hình và thao tác chi tiết nằm trong từng ứng dụng.</p>
+{% set filter_endpoint = 'ui.cicd' %}
+{% set show_application = true %}
+{% set status_options = [('Success', 'Thành công'), ('Failed', 'Thất bại'), ('Running', 'Đang chạy'), ('Queued', 'Đang chờ'), ('Interrupted', 'Bị gián đoạn'), ('DevelopmentFallback', 'Dự phòng thử nghiệm')] %}
+{% include '_activity_filter_form.html' %}
 
 <div class="row g-3 mb-4">
   {% for label, value, color in [('Tổng số', stats.total, 'primary'), ('Đang chạy / Chờ', stats.running, 'info'), ('Thất bại', stats.failed, 'danger'), ('Thành công', stats.success, 'success')] %}
@@ -13,20 +17,23 @@
 <div class="card soft-card mb-4"><div class="card-body p-4">
   <h4>Các lần chạy Pipeline</h4>
   <div class="table-responsive"><table class="table align-middle">
-    <thead><tr><th>Lần chạy</th><th>Ứng dụng</th><th>Nguồn kích hoạt</th><th>Commit</th><th>Trạng thái</th><th>Thời gian</th></tr></thead>
-    <tbody data-log-pager data-page-size="20">
+    <thead><tr><th>Lần chạy</th><th>Dự án</th><th>Ứng dụng</th><th>Người thực hiện</th><th>Nguồn kích hoạt</th><th>Commit</th><th>Trạng thái</th><th>Thời gian</th></tr></thead>
+    <tbody>
     {% for run in runs %}
-      <tr data-log-entry{% if loop.index > 20 %} hidden{% endif %}>
+      <tr>
         <td><code>{{ run.id }}</code></td>
+        <td>{{ run.project_name }}</td>
         <td><a href="{{ url_for('ui.application_pipeline_history', application_id=run.application_id) }}">{{ run.application_name }}</a></td>
+        <td>{{ run.actor or '-' }}</td>
         <td>{{ {'Manual': 'Thủ công', 'GitPush': 'Push GitHub', 'Webhook': 'Webhook'}.get(run.trigger_type, run.trigger_type or 'Thủ công') }}</td>
         <td><code>{{ run.commit_sha[:12] if run.commit_sha else '-' }}</code></td>
         <td><span class="badge text-bg-{{ 'success' if run.status == 'Success' else ('danger' if run.status == 'Failed' else 'info') }}">{{ {'Success': 'Thành công', 'Failed': 'Thất bại', 'Running': 'Đang chạy', 'Queued': 'Đang chờ', 'Interrupted': 'Bị gián đoạn', 'DevelopmentFallback': 'Dự phòng thử nghiệm'}.get(run.status, run.status) }}</span></td>
         <td>{{ run.updated_at or run.created_at }}</td>
       </tr>
-    {% else %}<tr><td colspan="6" class="text-muted">Chưa có pipeline.</td></tr>{% endfor %}
+    {% else %}<tr><td colspan="8" class="text-muted">Không có Pipeline phù hợp với bộ lọc.</td></tr>{% endfor %}
     </tbody>
   </table></div>
+  {% include '_activity_pagination.html' %}
 </div></div>
 
 <div class="card soft-card"><div class="card-body p-4">

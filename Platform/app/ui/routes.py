@@ -84,7 +84,7 @@ from app.modules.authorization.service import (
     SERVICE_SCALE,
     has_permission,
 )
-from app.modules.projects.service import get_active_project
+from app.modules.projects.service import get_active_project, list_accessible_projects
 from app.modules.quotas.service import (
     QuotaConfigurationError,
     QuotaExceeded,
@@ -99,6 +99,7 @@ from app.registry_credentials import (
 )
 
 from .mock_data import INSTALL_STEPS
+from .activity_filters import matches, paginate, selected_filters
 
 ui_bp = Blueprint("ui", __name__)
 
@@ -1052,16 +1053,28 @@ def deployment_logs():
     return redirect(url_for("ui.applications"))
 
 
+def _activity_project_id(filters: dict[str, str], project: Any, projects: list[Any]) -> int | None:
+    """Resolve a project filter only within the caller's allowed scope."""
+    if not current_user.is_admin:
+        filters["project_id"] = str(project.id) if project else ""
+        return project.id if project else -1
+    allowed = {str(item.id): item.id for item in projects}
+    project_id = allowed.get(filters["project_id"])
+    filters["project_id"] = str(project_id) if project_id is not None else ""
+    return project_id
+
+
 @ui_bp.route("/jobs")
 @login_required
 def jobs():
     project = get_active_project(current_user)
-    application_ids = {
-        app["id"] for app in (
-            load_accessible_applications(current_user, project_id=project.id)
-            if project else []
-        )
-    }
+    filters = selected_filters(statuses={"Success", "Failed", "Running", "Queued", "Interrupted", "DevelopmentFallback"})
+    projects = list_accessible_projects(current_user)
+    selected_project_id = _activity_project_id(filters, project, projects)
+    applications = load_accessible_applications(current_user, project_id=selected_project_id) if selected_project_id is not None else load_accessible_applications(current_user)
+    application_ids = {app["id"] for app in applications}
+    app_project_ids = {app["id"]: str(app.get("project_id") or "") for app in applications}
+    project_names = {str(item.id): item.name for item in projects}
     pipeline_jobs = [pipeline_run_to_job(run) for run in load_pipeline_runs()]
     pipeline_jobs = [job for job in pipeline_jobs if job.get("metadata", {}).get("application_id") in application_ids]
     stored_jobs = load_accessible_jobs(
@@ -1069,43 +1082,72 @@ def jobs():
     )
     jobs_data = stored_jobs + pipeline_jobs
     jobs_data = sorted(jobs_data, key=lambda item: item.get("created_at", ""), reverse=True)
+    if selected_project_id is not None:
+        jobs_data = [job for job in jobs_data if (
+            app_project_ids.get(job.get("metadata", {}).get("application_id")) == str(selected_project_id)
+            or (not job.get("metadata", {}).get("application_id") and not current_user.is_admin and project and project.id == selected_project_id)
+        )]
+    jobs_data = [{**job, "project_name": project_names.get(
+        app_project_ids.get(job.get("metadata", {}).get("application_id"), ""), "Hệ thống"
+    )} for job in jobs_data]
+    actors = sorted({str(job.get("actor") or "") for job in jobs_data if job.get("actor")})
+    job_types = sorted({str(job.get("type") or "") for job in jobs_data if job.get("type")})
+    jobs_data = [job for job in jobs_data if (
+        (not filters["job_type"] or job.get("type") == filters["job_type"])
+        and matches(
+            filters, status=str(job.get("status") or ""), actor=str(job.get("actor") or ""),
+            timestamp=str(job.get("created_at") or ""),
+            application_id=str(job.get("metadata", {}).get("application_id") or ""),
+        )
+    )]
+    jobs_data, page, pages, total = paginate(jobs_data)
     selected_id = request.args.get("job")
     selected_job = next((job for job in jobs_data if job.get("id") == selected_id), None) if selected_id else None
     selected_job = selected_job or (jobs_data[0] if jobs_data else None)
-    return render_template("jobs/detail.html", jobs=jobs_data, selected_job=selected_job)
+    return render_template("jobs/detail.html", jobs=jobs_data, selected_job=selected_job,
+                           filters=filters, projects=projects, applications=applications,
+                           actors=actors, job_types=job_types, page=page, pages=pages, total=total)
 
 
 @ui_bp.route("/cicd")
 @login_required
 def cicd():
     project = get_active_project(current_user)
-    application_ids = {
-        app["id"] for app in (
-            load_accessible_applications(current_user, project_id=project.id)
-            if project else []
-        )
-    }
+    filters = selected_filters(statuses={"Success", "Failed", "Running", "Queued", "Interrupted", "DevelopmentFallback"})
+    projects = list_accessible_projects(current_user)
+    selected_project_id = _activity_project_id(filters, project, projects)
+    applications = load_accessible_applications(current_user, project_id=selected_project_id) if selected_project_id is not None else load_accessible_applications(current_user)
+    application_ids = {app["id"] for app in applications}
+    project_names = {str(item.id): item.name for item in projects}
+    app_project_ids = {app["id"]: str(app.get("project_id") or "") for app in applications}
     runs = [
-        run for run in load_pipeline_runs()
+        {**run, "project_name": project_names.get(app_project_ids.get(run.get("application_id"), ""), "Hệ thống")}
+        for run in load_pipeline_runs()
         if run.get("application_id") in application_ids
     ]
-    events = load_all_pipeline_events(application_ids)
-    # fallback to mock if empty
-    from .mock_data import PIPELINE_EVENTS as MOCK_EVENTS
-
-    if not events and current_user.is_admin:
-        events = MOCK_EVENTS
+    actors = sorted({str(run.get("actor") or "") for run in runs if run.get("actor")})
+    runs = [run for run in runs if matches(
+        filters, status=str(run.get("status") or ""), actor=str(run.get("actor") or ""),
+        timestamp=str(run.get("created_at") or ""), application_id=str(run.get("application_id") or ""),
+    )]
+    filtered_run_ids = {run.get("id") for run in runs}
+    events = [event for event in load_all_pipeline_events(application_ids)
+              if event.get("run_id") in filtered_run_ids]
+    events = events[:20]
     stats = {
         "total": len(runs),
         "running": sum(run.get("status") in {"Running", "Queued"} for run in runs),
         "failed": sum(run.get("status") == "Failed" for run in runs),
         "success": sum(run.get("status") == "Success" for run in runs),
     }
+    runs, page, pages, total = paginate(runs)
     return render_template(
         "cicd.html",
         events=events,
         runs=runs,
         stats=stats,
+        filters=filters, projects=projects, applications=applications,
+        actors=actors, page=page, pages=pages, total=total,
     )
 
 
@@ -1597,13 +1639,34 @@ def monitoring_ack_alert(alert_id):
 @login_required
 def audit():
     project = _require_active_project_permission(AUDIT_READ)
-    logs = load_audit_logs()
+    filters = selected_filters(statuses={"SUCCESS", "FAILED", "WARNING"})
+    projects = list_accessible_projects(current_user)
+    selected_project_id = _activity_project_id(filters, project, projects)
+    project_names = {str(item.id): item.name for item in projects}
+    logs = load_audit_logs(limit=None)
     if not current_user.is_admin:
         logs = [
             log for log in logs
             if str(log.get("metadata", {}).get("project_id")) == str(project.id)
         ]
-    return render_template("audit.html", logs=logs, project=project)
+    elif selected_project_id is not None:
+        logs = [log for log in logs if str(log.get("metadata", {}).get("project_id")) == str(selected_project_id)]
+    logs = [{**log, "project_name": project_names.get(
+        str(log.get("metadata", {}).get("project_id")), "Hệ thống"
+    )} for log in logs]
+    actors = sorted({str(log.get("user") or "") for log in logs if log.get("user")})
+    actions = sorted({str(log.get("action") or "") for log in logs if log.get("action")})
+    action = request.args.get("action", "").strip()[:100]
+    logs = [log for log in logs if (
+        (not action or log.get("action") == action)
+        and matches(filters, status=str(log.get("result") or ""),
+                    actor=str(log.get("user") or ""),
+                    timestamp=str(log.get("created_at") or log.get("time") or ""))
+    )]
+    logs, page, pages, total = paginate(logs)
+    return render_template("audit.html", logs=logs, project=project,
+                           filters=filters, projects=projects, actors=actors,
+                           actions=actions, action=action, page=page, pages=pages, total=total)
 
 
 # ---------------------------------------------------------------------------

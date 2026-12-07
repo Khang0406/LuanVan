@@ -1,0 +1,9 @@
+{% if pages > 1 %}
+<nav class="d-flex justify-content-between align-items-center mt-3" aria-label="Phân trang nhật ký">
+  <span class="small text-muted">Trang {{ page }}/{{ pages }} · {{ total }} bản ghi</span>
+  <div class="btn-group btn-group-sm">
+    <a class="btn btn-outline-secondary {{ 'disabled' if page == 1 else '' }}" href="{{ url_for(filter_endpoint, **dict(filters, page=page-1, action=action|default(''))) if page > 1 else '#' }}">Mới hơn</a>
+    <a class="btn btn-outline-primary {{ 'disabled' if page == pages else '' }}" href="{{ url_for(filter_endpoint, **dict(filters, page=page+1, action=action|default(''))) if page < pages else '#' }}">Cũ hơn</a>
+  </div>
+</nav>
+{% endif %}

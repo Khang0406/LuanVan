@@ -448,6 +448,83 @@ class ProjectRBACTests(unittest.TestCase):
         self.assertIn(b"PIPELINE_TRIGGER", page.data)
         self.assertNotIn(b"beta-event", page.data)
 
+    def test_audit_filters_and_server_pagination_keep_project_scope(self):
+        from app.delivery_store import replace_audit_logs
+
+        records = [
+            {"id": f"alpha-{index}", "action": "DEPLOY", "user": "alice",
+             "result": "SUCCESS", "target": f"target-{index}",
+             "created_at": f"2026-09-18 00:{index:02d}:00",
+             "metadata": {"project_id": self.project_id}}
+            for index in range(25)
+        ]
+        records.extend([
+            {"id": "alpha-failed", "action": "DEPLOY", "user": "bob",
+             "result": "FAILED", "target": "failed-target",
+             "created_at": "2026-09-18 01:00:00", "metadata": {"project_id": self.project_id}},
+            {"id": "beta-secret", "action": "DEPLOY", "user": "alice",
+             "result": "SUCCESS", "target": "secret-target",
+             "created_at": "2026-09-18 02:00:00", "metadata": {"project_id": self.beta_id}},
+        ])
+        replace_audit_logs(records)
+        client = self.client_for("auditor")
+        first = client.get("/audit?status=SUCCESS&actor=alice&date_from=2026-09-18")
+        self.assertEqual(first.status_code, 200)
+        self.assertIn(b"target-24", first.data)
+        self.assertNotIn(b"target-0<", first.data)
+        self.assertNotIn(b"failed-target", first.data)
+        self.assertNotIn(b"secret-target", first.data)
+        second = client.get("/audit?status=SUCCESS&actor=alice&page=2")
+        self.assertIn(b"target-0<", second.data)
+        self.assertNotIn(b"target-24", second.data)
+
+    def test_job_and_pipeline_filters(self):
+        from app.delivery_store import replace_applications, replace_jobs, upsert_pipeline_run
+
+        beta_app = application(self.beta_id)
+        beta_app["id"] = "beta-app"
+        beta_app["name"] = "beta-app"
+        replace_applications([application(self.project_id), beta_app])
+
+        replace_jobs([
+            {"id": "job-success", "title": "SSH success marker", "status": "Success",
+             "type": "SSH", "target": "server", "actor": "rbac-operator",
+             "actor_id": self.owner_id, "created_at": "2026-09-18 08:00:00",
+             "metadata": {}},
+            {"id": "job-failed", "title": "SSH failed marker", "status": "Failed",
+             "type": "SSH", "target": "server", "actor": "rbac-operator",
+             "actor_id": self.owner_id, "created_at": "2026-09-18 09:00:00",
+             "metadata": {}},
+        ])
+        for status in ("Success", "Failed"):
+            upsert_pipeline_run({
+                "id": f"run-{status.lower()}", "application_id": "alpha-app",
+                "application_name": "alpha-app", "status": status,
+                "actor": "rbac-operator", "created_at": "2026-09-18 10:00:00",
+                "updated_at": "2026-09-18 10:01:00",
+                "stages": [{"name": "BUILD", "status": "Done" if status == "Success" else "Failed"}],
+            })
+        upsert_pipeline_run({
+            "id": "run-beta-secret", "application_id": "beta-app",
+            "application_name": "beta-app", "status": "Failed",
+            "actor": "rbac-operator", "created_at": "2026-09-18 11:00:00",
+            "updated_at": "2026-09-18 11:01:00", "stages": [],
+        })
+        client = self.client_for("admin")
+        jobs = client.get("/jobs?status=Failed&actor=rbac-operator&job_type=SSH")
+        self.assertEqual(jobs.status_code, 200)
+        self.assertIn(b"SSH failed marker", jobs.data)
+        self.assertNotIn(b"SSH success marker", jobs.data)
+        pipeline = client.get(f"/cicd?project_id={self.project_id}&status=Failed&actor=rbac-operator")
+        self.assertEqual(pipeline.status_code, 200)
+        self.assertIn(b"run-failed", pipeline.data)
+        self.assertNotIn(b"run-success", pipeline.data)
+        self.assertNotIn(b"run-beta-secret", pipeline.data)
+        operator = self.client_for("operator")
+        forged_project = operator.get(f"/cicd?project_id={self.beta_id}&status=Failed")
+        self.assertIn(b"run-failed", forged_project.data)
+        self.assertNotIn(b"run-beta-secret", forged_project.data)
+
 
 if __name__ == "__main__":
     unittest.main()

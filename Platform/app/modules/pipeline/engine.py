@@ -856,6 +856,8 @@ def load_all_pipeline_events(application_ids: set[str] | None = None) -> list[di
             status = stage.get("status", "")
             if status in ("Done", "Failed", "Running"):
                 events.append({
+                    "run_id": run.get("id", ""),
+                    "application_id": application_id,
                     "time": (
                         stage.get("finished_at", "")
                         or stage.get("started_at", "")
