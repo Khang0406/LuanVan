@@ -7,7 +7,7 @@ Ngày triển khai: 2026-11-30
 Giao diện project chỉ còn ba khái niệm dễ hiểu:
 
 ```text
-Platform Admin  → quản trị toàn bộ nền tảng
+Platform Admin  → quản trị hạ tầng, xem project và ứng dụng
 Owner           → chủ sở hữu duy nhất của một project
 Member          → Developer hoặc Viewer
 ```
@@ -48,12 +48,20 @@ Một membership legacy mang `project_admin` không thể trở thành Owner th�
 
 ### Platform Admin
 
-Tiếp tục bypass project boundary phục vụ quản trị hệ thống, recovery và phê
-duyệt subscription. Đây là global role, không phải role được Owner gán cho member.
+Có thể xem mọi project và ứng dụng, monitoring và audit; xem người tạo project
+(qua audit `PROJECT_CREATE`) và người tạo ứng dụng (qua `user_id`). Dự án cũ
+không có audit tạo project sẽ hiển thị "Không rõ" thay vì nhầm với Owner hiện tại.
+Platform Admin vẫn quản trị hạ tầng, duyệt gói và đồng bộ quota. Đây là global
+role, không phải role được Owner gán cho member. Admin được tạo project khi chọn
+một Developer đang hoạt động làm Owner ngay lúc tạo, và được tạo ứng dụng trong
+project đang chọn và triển khai ứng dụng. Quyền `deployment:execute` bao gồm
+chạy pipeline, deploy lại và khởi động lại ứng dụng. Admin không được thêm hoặc
+đổi role thành viên, chuyển Owner, tạo API token cho project, sửa/xóa ứng dụng,
+rollback hay scale. Backend và UI dùng chung kiểm tra này.
 
 ## Thêm và đổi quyền thành viên
 
-- Chỉ Owner hoặc Platform Admin thấy và gọi được thao tác quản lý member.
+- Chỉ Owner thấy và gọi được thao tác quản lý member.
 - Chỉ tài khoản đã xác minh, `Active` mới được thêm.
 - Form chỉ chấp nhận `developer` hoặc `viewer`; backend cũng kiểm tra allow-list,
   nên không thể gửi thủ công `operator`, `auditor` hoặc `project_admin`.
@@ -67,7 +75,7 @@ duyệt subscription. Đây là global role, không phải role được Owner g
 Quy trình:
 
 ```text
-Owner/Platform Admin chọn member Active
+Owner chọn member Active
 → nhập lại mật khẩu hiện tại
 → transaction đổi owner_user_id
 → Owner mới nhận project_admin nội bộ
@@ -96,3 +104,11 @@ còn sử dụng được scope quản lý member/project.
 Không cần Alembic revision mới. Các bảng/foreign key hiện tại đã biểu diễn được
 Owner và membership. Giữ role legacy tránh migration phá dữ liệu và cho phép
 rollback code an toàn.
+
+## Cập nhật quyền Admin (2026-12-06)
+
+Quyền Admin trên project được giới hạn trong `PLATFORM_ADMIN_PROJECT_PERMISSIONS`:
+`application:create`, `application:read`, `deployment:execute`,
+`monitoring:read`, `audit:read` và `quota:manage`.
+Admin không còn bypass các quyền sửa project/ứng dụng. API token cũ của Admin
+cũng bị giới hạn bởi bộ quyền này khi sử dụng.

@@ -22,7 +22,7 @@
         <div class="text-muted mb-2"><code>{{ project.slug }}</code></div>
         <p>{{ project.description or 'Chưa có mô tả.' }}</p>
         <div class="small text-muted mb-3">
-          Chủ dự án: {{ project.owner.username if project.owner else '-' }} · {{ project.memberships|selectattr('status', 'equalto', 'Active')|list|length }} thành viên
+          {% if current_user.is_admin %}Người tạo: {{ project_creators.get(project.id, 'Không rõ (dự án cũ)') }} · {% endif %}Chủ dự án: {{ project.owner.username if project.owner else '-' }} · {{ project.memberships|selectattr('status', 'equalto', 'Active')|list|length }} thành viên
         </div>
         <a class="btn btn-outline-primary btn-sm" href="{{ url_for('projects.project_detail', project_id=project.id) }}">Chi tiết</a>
       </div>

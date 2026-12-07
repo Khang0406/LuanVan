@@ -1064,14 +1064,55 @@ def build_docker_image(
         return False, "Docker is not available — cannot build image"
     args = ["docker", "build"]
 
-    if dockerfile and dockerfile.exists():
-        args.extend(["-f", str(dockerfile)])
-
     context = build_context or work_dir
+    generated_dockerfile = None
+    if dockerfile and dockerfile.is_file():
+        generated_dockerfile = _maven_build_dockerfile(dockerfile, context)
+
+    selected_dockerfile = generated_dockerfile or dockerfile
+    if selected_dockerfile and selected_dockerfile.exists():
+        args.extend(["-f", str(selected_dockerfile)])
+
     args.extend(["-t", image_tag, str(context)])
 
-    success, output = _run_command(args, cwd=work_dir, timeout=timeout)
+    try:
+        success, output = _run_command(args, cwd=work_dir, timeout=timeout)
+    finally:
+        if generated_dockerfile:
+            generated_dockerfile.unlink(missing_ok=True)
+    if generated_dockerfile:
+        output = "Maven: tự biên dịch JAR trong Docker trước khi tạo image.\n" + output
     return success, output
+
+
+def _maven_build_dockerfile(dockerfile: Path, context: Path) -> Path | None:
+    """Build an uncommitted Maven JAR for Dockerfiles that copy target/*.jar.
+
+    The generated Dockerfile lives outside the build context and is discarded
+    after the build. The repository Dockerfile remains untouched.
+    """
+    if not (context / "pom.xml").is_file() or list((context / "target").glob("*.jar")):
+        return None
+    content = dockerfile.read_text(encoding="utf-8")
+    copy_jar = re.compile(r"^\s*COPY\s+(target/[^\s]+\.jar)\s+([^\r\n]+)$", re.MULTILINE | re.IGNORECASE)
+    if not copy_jar.search(content):
+        return None
+
+    def use_built_jar(match: re.Match[str]) -> str:
+        return f"COPY --from=platform-maven-build /platform-build/{match.group(1)} {match.group(2)}"
+
+    transformed = copy_jar.sub(use_built_jar, content)
+    builder = (
+        "FROM maven:3.9-eclipse-temurin-21 AS platform-maven-build\n"
+        "WORKDIR /platform-build\n"
+        "COPY . .\n"
+        "RUN mvn -B -DskipTests package\n\n"
+    )
+    with tempfile.NamedTemporaryFile(
+        mode="w", suffix=".Dockerfile", prefix="platform-maven-", encoding="utf-8", delete=False
+    ) as generated:
+        generated.write(builder + transformed)
+        return Path(generated.name)
 
 
 def push_docker_image(
@@ -1386,11 +1427,12 @@ def build_from_github(
         )
         build_outputs[service_name] = build_output
         if not build_success:
+            pipeline_run["build_outputs"] = build_outputs
             _update_stage(
                 pipeline_run, "BUILD", "Failed",
-                f"Docker build failed for {service_name}:\n{build_output}",
+                f"Docker build failed for {service_name}:\n{build_output[-3000:]}",
             )
-            add_activity(application, "PIPELINE", f"BUILD thất bại cho {service_name}: {build_output[:500]}", "Failed")
+            add_activity(application, "PIPELINE", f"BUILD thất bại cho {service_name}: {build_output[-500:]}", "Failed")
             _save_pipeline_run(pipeline_run)
             return pipeline_run
 

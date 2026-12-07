@@ -95,14 +95,18 @@ class ProjectRBACTests(unittest.TestCase):
             db.session.commit()
             self.project_id = alpha.id
             self.beta_id = beta.id
+            self.owner_id = users["owner"].id
             self.memberships = {
                 item.user.username.removeprefix("rbac-"): item.id
                 for item in ProjectMembership.query.filter_by(project_id=alpha.id)
             }
             self.sessions = {name: user.fs_uniquifier for name, user in users.items()}
+            self.sessions["admin"] = User.query.filter_by(role="Admin").first().fs_uniquifier
 
         from app.delivery_store import replace_applications
-        replace_applications([application(self.project_id)])
+        app_record = application(self.project_id)
+        app_record["user_id"] = self.owner_id
+        replace_applications([app_record])
 
     def tearDown(self):
         self.environment.stop()
@@ -144,6 +148,101 @@ class ProjectRBACTests(unittest.TestCase):
             self.assertFalse(has_permission(users["operator"], SERVICE_SCALE, self.beta_id))
             self.assertTrue(has_permission(users["auditor"], AUDIT_READ, self.project_id))
             self.assertFalse(has_permission(users["viewer"], AUDIT_READ, self.project_id))
+
+    def test_platform_admin_can_inspect_but_cannot_mutate_project_or_application(self):
+        from app.db import db
+        from app.models import Project, User
+        from app.modules.authorization.service import (
+            APPLICATION_CREATE, APPLICATION_DELETE, APPLICATION_READ, APPLICATION_UPDATE,
+            DEPLOYMENT_EXECUTE, DEPLOYMENT_ROLLBACK, MEMBER_MANAGE,
+            PROJECT_MANAGE, QUOTA_MANAGE, SERVICE_SCALE, has_permission, permission_keys,
+        )
+        from app.modules.projects.service import can_manage_project
+
+        with self.app.app_context():
+            admin = User.query.filter_by(role="Admin").first()
+            project = db.session.get(Project, self.project_id)
+            self.assertFalse(can_manage_project(admin, project))
+            self.assertTrue(has_permission(admin, APPLICATION_CREATE, project.id))
+            self.assertTrue(has_permission(admin, APPLICATION_READ, project.id))
+            self.assertTrue(has_permission(admin, DEPLOYMENT_EXECUTE, project.id))
+            self.assertTrue(has_permission(admin, QUOTA_MANAGE, project.id))
+            for permission in (
+                APPLICATION_DELETE, APPLICATION_UPDATE,
+                DEPLOYMENT_ROLLBACK, SERVICE_SCALE, MEMBER_MANAGE, PROJECT_MANAGE,
+            ):
+                self.assertFalse(has_permission(admin, permission, project.id), permission)
+                self.assertNotIn(permission, permission_keys(admin, project.id))
+
+        client = self.client_for("admin")
+        csrf = self.csrf(client)
+        application_list = client.get("/applications")
+        self.assertIn("Người tạo: rbac-owner", application_list.get_data(as_text=True))
+        self.assertIn("+ Tạo ứng dụng", application_list.get_data(as_text=True))
+        self.assertIn("Triển khai</button>", application_list.get_data(as_text=True))
+        self.assertEqual(client.get("/applications/new").status_code, 200)
+        with patch("app.modules.projects.routes.load_audit_logs", return_value=[{
+            "action": "PROJECT_CREATE",
+            "result": "SUCCESS",
+            "user": "rbac-owner",
+            "metadata": {"project_id": self.project_id},
+        }]):
+            self.assertIn(
+                "Người tạo: rbac-owner",
+                client.get("/projects").get_data(as_text=True),
+            )
+        project_list = client.get("/projects").get_data(as_text=True)
+        self.assertIn("+ Tạo dự án", project_list)
+        self.assertEqual(client.get("/projects/new").status_code, 200)
+        created = client.post("/projects/new", data={
+            "csrf_token": csrf,
+            "name": "Admin Created Project",
+            "description": "",
+            "owner_user_id": str(self.owner_id),
+        })
+        self.assertEqual(created.status_code, 302)
+        with self.app.app_context():
+            admin_created_project = Project.query.filter_by(slug="admin-created-project").one()
+            self.assertEqual(admin_created_project.owner_user_id, self.owner_id)
+            admin_id = User.query.filter_by(role="Admin").first().id
+        rejected = client.post("/projects/new", data={
+            "csrf_token": csrf,
+            "name": "Admin Without Developer",
+            "owner_user_id": str(admin_id),
+        })
+        self.assertEqual(rejected.status_code, 409)
+        with client.session_transaction() as session:
+            session["active_project_id"] = self.project_id
+        project_page = client.get(f"/projects/{self.project_id}")
+        self.assertEqual(project_page.status_code, 200)
+        self.assertNotIn("Chuyển quyền chủ dự án", project_page.get_data(as_text=True))
+        application_page = client.get("/applications/alpha-app")
+        self.assertEqual(application_page.status_code, 200)
+        self.assertIn("Chạy Pipeline</button>", application_page.get_data(as_text=True))
+        self.assertEqual(client.get(f"/projects/{self.project_id}/tokens").status_code, 403)
+        for path, data in (
+            ("/applications/alpha-app/delete", {}),
+            ("/applications/alpha-app/scale", {"replicas": "2"}),
+            (f"/projects/{self.project_id}/transfer-ownership", {
+                "membership_id": str(self.memberships["developer"]),
+                "password": "admin123",
+            }),
+            (f"/projects/{self.project_id}/members/{self.memberships['developer']}/role", {
+                "role": "viewer",
+            }),
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(client.post(path, data={"csrf_token": csrf, **data}).status_code, 403)
+        with patch("app.ui.routes.trigger_pipeline", return_value={"id": "admin-deploy"}) as trigger:
+            self.assertEqual(client.post(
+                "/applications/alpha-app/deploy", data={"csrf_token": csrf}
+            ).status_code, 302)
+            trigger.assert_called_once()
+        with patch("app.modules.pipeline.engine.trigger_pipeline", return_value={"id": "admin-api-deploy"}):
+            self.assertEqual(client.post(
+                "/api/v1/applications/alpha-app/pipeline",
+                headers={"X-CSRF-Token": csrf},
+            ).status_code, 202)
 
     def test_operator_can_scale_but_cannot_delete_or_manage_members(self):
         client = self.client_for("operator")

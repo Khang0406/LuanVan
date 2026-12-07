@@ -1569,6 +1569,45 @@ body {
   background: rgba(59, 130, 246, 0.28);
 }
 
+.sidebar-group {
+  min-width: 0;
+}
+
+.sidebar-group > summary {
+  cursor: pointer;
+  list-style: none;
+}
+
+.sidebar-group > summary::-webkit-details-marker {
+  display: none;
+}
+
+.sidebar-group > summary::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  margin-left: auto;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(45deg);
+  transition: transform 0.18s ease;
+}
+
+.sidebar-group[open] > summary::after {
+  transform: rotate(225deg);
+}
+
+.sidebar-subnav {
+  margin: 2px 0 5px 17px;
+  padding-left: 9px;
+  border-left: 1px solid rgba(148, 163, 184, 0.28);
+}
+
+.sidebar .sidebar-subnav .nav-link {
+  min-height: 35px;
+  font-size: 0.84rem;
+}
+
 .sidebar-toggle {
   position: absolute;
   width: 1px;

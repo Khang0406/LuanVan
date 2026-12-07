@@ -26,7 +26,7 @@
           <h4 class="mb-1">{{ app.name }}</h4>
           <span class="badge text-bg-{{ 'success' if app.status == 'Running' else ('danger' if 'Failed' in app.status else 'warning') }}">{{ {'Running': 'Đang chạy', 'Failed': 'Thất bại', 'Pending': 'Đang chờ', 'Stopped': 'Đã dừng', 'Deploying': 'Đang triển khai'}.get(app.status, app.status) }}</span>
         </div>
-        <p class="text-muted mb-2">{{ app.namespace }} • {{ app.owner }}</p>
+        <p class="text-muted mb-2">{{ app.namespace }} · Người tạo: {{ app.creator_username }}</p>
         <div class="small mb-3">
           <div><strong>Nguồn:</strong> {{ app.source_type|upper }}</div>
           <div><strong>Dịch vụ:</strong> {{ app.services|length }}

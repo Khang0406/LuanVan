@@ -22,14 +22,25 @@
       <a class="nav-link{{ ' active' if request.path.startswith('/servers') else '' }}" href="{{ url_for('ui.servers') }}">Máy chủ</a>
       <a class="nav-link{{ ' active' if request.path.startswith('/clusters') else '' }}" href="{{ url_for('ui.clusters') }}">Cụm Kubernetes</a>
       {% endif %}
-      <a class="nav-link{{ ' active' if request.path.startswith('/projects') else '' }}" href="{{ url_for('projects.project_list') }}">Dự án</a>
-      <a class="nav-link{{ ' active' if request.path.startswith('/applications') else '' }}" href="{{ url_for('ui.applications') }}">Ứng dụng</a>
-      <a class="nav-link{{ ' active' if request.path.startswith('/cicd') else '' }}" href="{{ url_for('ui.cicd') }}">Lịch sử Pipeline</a>
+      <details class="sidebar-group" {{ 'open' if request.path.startswith('/projects') or request.path.startswith('/applications') else '' }}>
+        <summary class="nav-link{{ ' active' if request.path.startswith('/projects') or request.path.startswith('/applications') else '' }}">Dự án</summary>
+        <div class="sidebar-subnav">
+          <a class="nav-link{{ ' active' if request.path.startswith('/projects') else '' }}" href="{{ url_for('projects.project_list') }}">Danh sách dự án</a>
+          <a class="nav-link{{ ' active' if request.path.startswith('/applications') else '' }}" href="{{ url_for('ui.applications') }}">Ứng dụng</a>
+        </div>
+      </details>
       {% if has_project_permission('monitoring:read') %}<a class="nav-link{{ ' active' if request.path.startswith('/monitoring') else '' }}" href="{{ url_for('ui.monitoring') }}">Giám sát</a>{% endif %}
-      <a class="nav-link{{ ' active' if request.path.startswith('/jobs') else '' }}" href="{{ url_for('ui.jobs') }}">Nhật ký tác vụ</a>
-      {% if current_user.is_authenticated and (current_user.is_admin or has_project_permission('audit:read')) %}
-      <a class="nav-link{{ ' active' if request.path.startswith('/audit') else '' }}" href="{{ url_for('ui.audit') }}">Nhật ký kiểm toán</a>
-      {% endif %}
+      {% set activity_active = request.path.startswith('/cicd') or request.path.startswith('/jobs') or request.path.startswith('/audit') %}
+      <details class="sidebar-group" {{ 'open' if activity_active else '' }}>
+        <summary class="nav-link{{ ' active' if activity_active else '' }}">Hoạt động</summary>
+        <div class="sidebar-subnav">
+          <a class="nav-link{{ ' active' if request.path.startswith('/cicd') else '' }}" href="{{ url_for('ui.cicd') }}">Lịch sử Pipeline</a>
+          <a class="nav-link{{ ' active' if request.path.startswith('/jobs') else '' }}" href="{{ url_for('ui.jobs') }}">Nhật ký tác vụ</a>
+          {% if current_user.is_authenticated and (current_user.is_admin or has_project_permission('audit:read')) %}
+          <a class="nav-link{{ ' active' if request.path.startswith('/audit') else '' }}" href="{{ url_for('ui.audit') }}">Nhật ký kiểm toán</a>
+          {% endif %}
+        </div>
+      </details>
       {% if current_user.is_authenticated and current_user.is_admin %}
       <a class="nav-link{{ ' active' if request.path.startswith('/admin/users') else '' }}" href="{{ url_for('admin.user_list') }}">Người dùng</a>
       <a class="nav-link{{ ' active' if request.path.startswith('/admin/subscriptions') else '' }}" href="{{ url_for('admin.subscription_requests') }}">Gói sử dụng</a>

@@ -133,9 +133,9 @@ def can_access_project(user: Any, project_id: int) -> bool:
 
 def can_manage_project(user: Any, project: Project) -> bool:
     return bool(
-        getattr(user, "is_admin", False)
-        or getattr(user, "platform_admin", False)
-        or is_project_owner(user, project.id)
+        not getattr(user, "is_admin", False)
+        and not getattr(user, "platform_admin", False)
+        and is_project_owner(user, project.id)
     )
 
 
@@ -178,7 +178,20 @@ def select_active_project(user: Any, project_id: int) -> Project | None:
     return None
 
 
-def create_project(name: str, description: str, creator: User) -> Project:
+def create_project(
+    name: str, description: str, creator: User, *, owner: User | None = None
+) -> Project:
+    if creator.is_admin:
+        if (
+            owner is None
+            or owner.role != "Developer"
+            or owner.status != User.STATUS_ACTIVE
+            or not owner.active
+        ):
+            raise ValueError("Admin phải chọn một tài khoản Developer đang hoạt động làm Owner.")
+    elif owner is not None and owner.id != creator.id:
+        raise ValueError("Bạn không được chọn Owner cho project của người khác.")
+    owner = owner or creator
     clean_name = name.strip()
     if len(clean_name) < 3 or len(clean_name) > 120:
         raise ValueError("Tên project phải có từ 3 đến 120 ký tự.")
@@ -189,7 +202,7 @@ def create_project(name: str, description: str, creator: User) -> Project:
         name=clean_name,
         slug=slug,
         description=description.strip()[:500],
-        owner_user_id=creator.id,
+        owner_user_id=owner.id,
     )
     try:
         db.session.add(project)
@@ -198,7 +211,7 @@ def create_project(name: str, description: str, creator: User) -> Project:
         db.session.add(
             ProjectMembership(
                 project_id=project.id,
-                user_id=creator.id,
+                user_id=owner.id,
                 status=ProjectMembership.STATUS_ACTIVE,
                 invited_by_user_id=creator.id,
                 role=get_role(ROLE_PROJECT_ADMIN),
@@ -206,7 +219,7 @@ def create_project(name: str, description: str, creator: User) -> Project:
         )
         from app.modules.subscriptions.service import assign_initial_subscription
 
-        assign_initial_subscription(project, creator, commit=False)
+        assign_initial_subscription(project, owner, commit=False)
         db.session.commit()
     except IntegrityError as exc:
         db.session.rollback()
@@ -284,7 +297,7 @@ def transfer_project_ownership(
 ) -> tuple[User, User]:
     """Transfer the single owner marker and normalize both membership roles."""
     if not can_manage_project(actor, project):
-        raise ValueError("Chỉ Owner hoặc Platform Admin được chuyển ownership.")
+        raise ValueError("Chỉ chủ sở hữu project được chuyển quyền sở hữu.")
     if target_membership.project_id != project.id:
         raise ValueError("Membership không thuộc project.")
     if target_membership.status != ProjectMembership.STATUS_ACTIVE:

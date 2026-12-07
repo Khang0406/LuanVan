@@ -12,6 +12,7 @@ from app.modules.applications.service import _parse_services_from_form
 from app.modules.deployments.manifest import build_manifest
 from app.modules.pipeline.build import (
     analyze_repository,
+    build_docker_image,
     build_from_github,
     detect_node_runtime,
     generate_default_dockerfile,
@@ -20,6 +21,43 @@ from app.modules.pipeline.build import (
 
 
 class RepositoryClassificationTests(unittest.TestCase):
+    def test_maven_jar_is_built_inside_docker_when_target_is_missing(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "pom.xml").write_text("<project/>", encoding="utf-8")
+            dockerfile = root / "Dockerfile"
+            dockerfile.write_text(
+                "FROM eclipse-temurin:21-jdk\n"
+                "WORKDIR /app\n"
+                "COPY target/*.jar app.jar\n",
+                encoding="utf-8",
+            )
+            generated_paths = []
+
+            def inspect_build(args, **_kwargs):
+                generated = Path(args[args.index("-f") + 1])
+                generated_paths.append(generated)
+                content = generated.read_text(encoding="utf-8")
+                self.assertIn("RUN mvn -B -DskipTests package", content)
+                self.assertIn(
+                    "COPY --from=platform-maven-build /platform-build/target/*.jar app.jar",
+                    content,
+                )
+                self.assertEqual(args[-1], str(root))
+                return True, "built"
+
+            with patch("app.modules.pipeline.build._docker_available", return_value=True), patch(
+                "app.modules.pipeline.build._run_command", side_effect=inspect_build
+            ):
+                success, output = build_docker_image(
+                    root, "example/api:commit", dockerfile, root
+                )
+
+            self.assertTrue(success)
+            self.assertIn("Maven: tự biên dịch JAR", output)
+            self.assertFalse(generated_paths[0].exists())
+            self.assertEqual(dockerfile.read_text(encoding="utf-8").splitlines()[-1], "COPY target/*.jar app.jar")
+
     def test_compose_classifies_web_database_and_redis(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)

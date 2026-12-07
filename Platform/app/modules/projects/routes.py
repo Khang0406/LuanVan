@@ -2,9 +2,8 @@ from flask import Blueprint, abort, flash, redirect, render_template, request, u
 from flask_login import current_user, login_required
 
 from app.db import db
-from app.models import ProjectMembership, SubscriptionUpgradeRequest
-from app.modules.audit.service import record_audit
-from app.modules.auth.routes import role_required
+from app.models import ProjectMembership, SubscriptionUpgradeRequest, User
+from app.modules.audit.service import load_audit_logs, record_audit
 from app.modules.authorization.service import (
     PERMISSIONS,
     PROJECT_MANAGE,
@@ -33,26 +32,51 @@ projects_bp = Blueprint("projects", __name__, url_prefix="/projects")
 @projects_bp.get("")
 @login_required
 def project_list():
+    projects = list_accessible_projects(current_user)
+    creators = {}
+    if current_user.is_admin:
+        project_ids = {project.id for project in projects}
+        for entry in load_audit_logs(limit=None):
+            if entry.get("action") != "PROJECT_CREATE" or entry.get("result") != "SUCCESS":
+                continue
+            metadata = entry.get("metadata") or {}
+            if not isinstance(metadata, dict):
+                continue
+            project_id = metadata.get("project_id")
+            if project_id in project_ids:
+                creators[project_id] = entry.get("user") or "Không rõ"
     return render_template(
-        "projects/list.html", projects=list_accessible_projects(current_user)
+        "projects/list.html", projects=projects, project_creators=creators
     )
 
 
 @projects_bp.route("/new", methods=["GET", "POST"])
 @login_required
-@role_required("Admin", "Developer")
 def project_create():
+    if current_user.role not in {"Admin", "Developer"}:
+        abort(403)
+    owner_options = (
+        User.query.filter_by(role="Developer", status=User.STATUS_ACTIVE, active=True)
+        .order_by(User.username)
+        .all()
+        if current_user.is_admin else []
+    )
     if request.method == "POST":
         try:
+            owner = None
+            if current_user.is_admin:
+                owner_id = int(request.form.get("owner_user_id", ""))
+                owner = db.session.get(User, owner_id)
             project = create_project(
                 request.form.get("name", ""),
                 request.form.get("description", ""),
                 current_user,
+                owner=owner,
             )
         except ValueError as exc:
             record_audit("PROJECT_CREATE", request.form.get("name", ""), "FAILED", str(exc))
             flash(str(exc), "danger")
-            return render_template("projects/form.html", form=request.form), 409
+            return render_template("projects/form.html", form=request.form, owner_options=owner_options), 409
         select_active_project(current_user, project.id)
         record_audit(
             "PROJECT_CREATE",
@@ -77,7 +101,7 @@ def project_create():
             )
         flash(f"Đã tạo project {project.name}.", "success")
         return redirect(url_for("projects.project_detail", project_id=project.id))
-    return render_template("projects/form.html", form={})
+    return render_template("projects/form.html", form={}, owner_options=owner_options)
 
 
 @projects_bp.post("/select")
@@ -294,6 +318,8 @@ def project_tokens(project_id: int):
     project = get_accessible_project(current_user, project_id)
     if not project:
         abort(404)
+    if current_user.is_admin:
+        abort(403)
     from app.modules.api_tokens.service import (
         ApiTokenError,
         create_api_token,

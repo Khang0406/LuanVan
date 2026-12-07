@@ -388,6 +388,17 @@ def applications():
     apps = load_accessible_applications(
         current_user, project_id=project.id if project else None
     ) if project else []
+    from app.models import User
+
+    creator_ids = {app.get("user_id") for app in apps if app.get("user_id") is not None}
+    creators = {
+        user.id: user.username
+        for user in User.query.filter(User.id.in_(creator_ids)).all()
+    } if creator_ids else {}
+    apps = [
+        {**app, "creator_username": creators.get(app.get("user_id"), "Không rõ")}
+        for app in apps
+    ]
     return render_template("applications/list.html", applications=apps, project=project)
 
 
