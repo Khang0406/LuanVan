@@ -54,14 +54,14 @@ không có audit tạo project sẽ hiển thị "Không rõ" thay vì nhầm v�
 Platform Admin vẫn quản trị hạ tầng, duyệt gói và đồng bộ quota. Đây là global
 role, không phải role được Owner gán cho member. Admin được tạo project khi chọn
 một Developer đang hoạt động làm Owner ngay lúc tạo, và được tạo ứng dụng trong
-project đang chọn và triển khai ứng dụng. Quyền `deployment:execute` bao gồm
-chạy pipeline, deploy lại và khởi động lại ứng dụng. Admin không được thêm hoặc
-đổi role thành viên, chuyển Owner, tạo API token cho project, sửa/xóa ứng dụng,
+project đang chọn, triển khai ứng dụng và quản lý thành viên. Quyền
+`deployment:execute` bao gồm chạy pipeline, deploy lại và khởi động lại ứng dụng.
+Admin không được chuyển Owner, tạo API token cho project, sửa/xóa ứng dụng,
 rollback hay scale. Backend và UI dùng chung kiểm tra này.
 
 ## Thêm và đổi quyền thành viên
 
-- Chỉ Owner thấy và gọi được thao tác quản lý member.
+- Owner và Platform Admin thấy và gọi được thao tác quản lý member.
 - Chỉ tài khoản đã xác minh, `Active` mới được thêm.
 - Form chỉ chấp nhận `developer` hoặc `viewer`; backend cũng kiểm tra allow-list,
   nên không thể gửi thủ công `operator`, `auditor` hoặc `project_admin`.
@@ -109,6 +109,6 @@ rollback code an toàn.
 
 Quyền Admin trên project được giới hạn trong `PLATFORM_ADMIN_PROJECT_PERMISSIONS`:
 `application:create`, `application:read`, `deployment:execute`,
-`monitoring:read`, `audit:read` và `quota:manage`.
+`member:manage`, `monitoring:read`, `audit:read` và `quota:manage`.
 Admin không còn bypass các quyền sửa project/ứng dụng. API token cũ của Admin
 cũng bị giới hạn bởi bộ quyền này khi sử dụng.

@@ -1043,9 +1043,37 @@ pre.log-panel {
   white-space: nowrap;
 }
 
-.server-flash-messages .alert {
-  margin-bottom: 8px;
-  border-radius: 12px;
+.server-toast-stack {
+  position: fixed;
+  top: 82px;
+  right: 20px;
+  z-index: 1090;
+  display: grid;
+  gap: 8px;
+  width: min(340px, calc(100vw - 32px));
+  pointer-events: none;
+}
+
+.server-toast-stack .toast {
+  width: 100%;
+  max-width: none;
+  border-left: 4px solid #3b82f6;
+  box-shadow: var(--shadow-md);
+  pointer-events: auto;
+}
+
+.server-toast-stack .server-toast-success {
+  border-left-color: var(--success);
+}
+
+.server-toast-stack .server-toast-danger {
+  border-left-color: #dc2626;
+}
+
+.server-toast-stack .toast-body {
+  max-height: min(180px, 35vh);
+  overflow: auto;
+  overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
 

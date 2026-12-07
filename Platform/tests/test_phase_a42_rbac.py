@@ -166,10 +166,11 @@ class ProjectRBACTests(unittest.TestCase):
             self.assertTrue(has_permission(admin, APPLICATION_CREATE, project.id))
             self.assertTrue(has_permission(admin, APPLICATION_READ, project.id))
             self.assertTrue(has_permission(admin, DEPLOYMENT_EXECUTE, project.id))
+            self.assertTrue(has_permission(admin, MEMBER_MANAGE, project.id))
             self.assertTrue(has_permission(admin, QUOTA_MANAGE, project.id))
             for permission in (
                 APPLICATION_DELETE, APPLICATION_UPDATE,
-                DEPLOYMENT_ROLLBACK, SERVICE_SCALE, MEMBER_MANAGE, PROJECT_MANAGE,
+                DEPLOYMENT_ROLLBACK, SERVICE_SCALE, PROJECT_MANAGE,
             ):
                 self.assertFalse(has_permission(admin, permission, project.id), permission)
                 self.assertNotIn(permission, permission_keys(admin, project.id))
@@ -215,7 +216,31 @@ class ProjectRBACTests(unittest.TestCase):
             session["active_project_id"] = self.project_id
         project_page = client.get(f"/projects/{self.project_id}")
         self.assertEqual(project_page.status_code, 200)
+        self.assertIn("Thêm thành viên hiện có", project_page.get_data(as_text=True))
         self.assertNotIn("Chuyển quyền chủ dự án", project_page.get_data(as_text=True))
+        with self.app.app_context():
+            invitee = User(
+                username="rbac-newmember",
+                email="rbac-newmember@example.com",
+                role="Developer",
+                status=User.STATUS_ACTIVE,
+                active=True,
+            )
+            invitee.set_password("password-123")
+            db.session.add(invitee)
+            db.session.commit()
+            invitee_id = invitee.id
+        added = client.post(f"/projects/{self.project_id}/members", data={
+            "csrf_token": csrf,
+            "identity": "rbac-newmember",
+            "role": "developer",
+        })
+        self.assertEqual(added.status_code, 302)
+        with self.app.app_context():
+            from app.models import ProjectMembership
+            self.assertIsNotNone(ProjectMembership.query.filter_by(
+                project_id=self.project_id, user_id=invitee_id
+            ).first())
         application_page = client.get("/applications/alpha-app")
         self.assertEqual(application_page.status_code, 200)
         self.assertIn("Chạy Pipeline</button>", application_page.get_data(as_text=True))
@@ -227,12 +252,13 @@ class ProjectRBACTests(unittest.TestCase):
                 "membership_id": str(self.memberships["developer"]),
                 "password": "admin123",
             }),
-            (f"/projects/{self.project_id}/members/{self.memberships['developer']}/role", {
-                "role": "viewer",
-            }),
         ):
             with self.subTest(path=path):
                 self.assertEqual(client.post(path, data={"csrf_token": csrf, **data}).status_code, 403)
+        self.assertEqual(client.post(
+            f"/projects/{self.project_id}/members/{self.memberships['developer']}/role",
+            data={"csrf_token": csrf, "role": "viewer"},
+        ).status_code, 302)
         with patch("app.ui.routes.trigger_pipeline", return_value={"id": "admin-deploy"}) as trigger:
             self.assertEqual(client.post(
                 "/applications/alpha-app/deploy", data={"csrf_token": csrf}

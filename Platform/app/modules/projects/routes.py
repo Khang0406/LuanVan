@@ -5,6 +5,7 @@ from app.db import db
 from app.models import ProjectMembership, SubscriptionUpgradeRequest, User
 from app.modules.audit.service import load_audit_logs, record_audit
 from app.modules.authorization.service import (
+    MEMBER_MANAGE,
     PERMISSIONS,
     PROJECT_MANAGE,
     QUOTA_MANAGE,
@@ -134,7 +135,8 @@ def project_detail(project_id: int):
     return render_template(
         "projects/detail.html",
         project=project,
-        can_manage=can_manage_project(current_user, project),
+        can_manage_members=has_permission(current_user, MEMBER_MANAGE, project.id),
+        can_transfer_owner=can_manage_project(current_user, project),
         roles=role_options(),
         transfer_candidates=[
             membership
@@ -403,7 +405,7 @@ def project_member_add(project_id: int):
     project = get_accessible_project(current_user, project_id)
     if not project:
         abort(404)
-    if not can_manage_project(current_user, project):
+    if not has_permission(current_user, MEMBER_MANAGE, project.id):
         abort(403)
     try:
         membership = add_project_member(
@@ -437,7 +439,7 @@ def project_member_role(project_id: int, membership_id: int):
     project = get_accessible_project(current_user, project_id)
     if not project:
         abort(404)
-    if not can_manage_project(current_user, project):
+    if not has_permission(current_user, MEMBER_MANAGE, project.id):
         abort(403)
     membership = db.session.get(ProjectMembership, membership_id)
     if not membership or membership.project_id != project.id:
@@ -534,7 +536,7 @@ def project_member_status(project_id: int, membership_id: int):
     project = get_accessible_project(current_user, project_id)
     if not project:
         abort(404)
-    if not can_manage_project(current_user, project):
+    if not has_permission(current_user, MEMBER_MANAGE, project.id):
         abort(403)
     membership = db.session.get(ProjectMembership, membership_id)
     if not membership or membership.project_id != project.id:
@@ -569,7 +571,7 @@ def project_member_remove(project_id: int, membership_id: int):
     project = get_accessible_project(current_user, project_id)
     if not project:
         abort(404)
-    if not can_manage_project(current_user, project):
+    if not has_permission(current_user, MEMBER_MANAGE, project.id):
         abort(403)
     membership = db.session.get(ProjectMembership, membership_id)
     if not membership or membership.project_id != project.id:

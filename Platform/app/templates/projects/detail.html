@@ -16,9 +16,10 @@
   </form>
 </div>
 
-{% if can_manage %}
+{% if can_manage_members or can_transfer_owner %}
 <div class="card soft-card mb-4">
   <div class="card-body p-4">
+    {% if can_manage_members %}
     <h5>Thêm thành viên hiện có</h5>
     <form class="row g-2" method="post" action="{{ url_for('projects.project_member_add', project_id=project.id) }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -31,8 +32,9 @@
       <div class="col-md-3"><button class="btn btn-primary w-100" type="submit">Thêm thành viên</button></div>
     </form>
     <div class="form-text">Tài khoản phải tồn tại và đã xác minh. Thành viên phát triển là mặc định; người xem chỉ được xem.</div>
+    {% endif %}
 
-    {% if transfer_candidates %}
+    {% if can_transfer_owner and transfer_candidates %}
     <hr class="my-4">
     <h5>Chuyển quyền chủ dự án</h5>
     <form class="row g-2" method="post" action="{{ url_for('projects.project_transfer_ownership', project_id=project.id) }}" onsubmit="return confirm('Owner hiện tại sẽ trở thành Developer. Tiếp tục?');">
@@ -66,7 +68,7 @@
             <td>
               {% if membership.user_id == project.owner_user_id %}
               <span class="badge bg-primary">Chủ dự án</span>
-              {% elif can_manage %}
+              {% elif can_manage_members %}
               <form class="d-flex gap-1" method="post" action="{{ url_for('projects.project_member_role', project_id=project.id, membership_id=membership.id) }}">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <select class="form-select form-select-sm" name="role">
@@ -80,7 +82,7 @@
             <td><span class="badge bg-{{ 'success' if membership.status == 'Active' else 'secondary' }}">{{ {'Active': 'Đang hoạt động', 'Disabled': 'Đã vô hiệu hóa'}.get(membership.status, membership.status) }}</span></td>
             <td>{{ membership.created_at.strftime('%d/%m/%Y %H:%M') if membership.created_at else '-' }}</td>
             <td class="text-end">
-              {% if can_manage and membership.user_id != project.owner_user_id %}
+              {% if can_manage_members and membership.user_id != project.owner_user_id %}
               <form class="d-inline" method="post" action="{{ url_for('projects.project_member_status', project_id=project.id, membership_id=membership.id) }}">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <input type="hidden" name="status" value="{{ 'Disabled' if membership.status == 'Active' else 'Active' }}">
