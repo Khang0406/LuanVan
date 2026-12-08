@@ -6,6 +6,8 @@
   </div>
   <div class="d-flex flex-wrap gap-2">
     <a class="btn btn-outline-secondary" href="{{ url_for('ui.applications') }}">Ứng dụng</a>
+    {% if has_project_permission('service:scale') %}<a class="btn btn-outline-primary" href="#services">Scale</a>{% else %}<button class="btn btn-outline-secondary" type="button" disabled title="Tài khoản hiện tại không có quyền Scale trong dự án này">Scale</button>{% endif %}
+    {% if has_project_permission('deployment:rollback') %}<a class="btn btn-outline-warning" href="#deployments">Rollback</a>{% else %}<button class="btn btn-outline-secondary" type="button" disabled title="Tài khoản hiện tại không có quyền Rollback trong dự án này">Rollback</button>{% endif %}
     {% if has_project_permission('deployment:execute') %}
     <form method="post" action="{{ url_for('ui.application_pipeline_trigger', application_id=app.id) }}">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -22,6 +24,10 @@
     {% endif %}
   </div>
 </div>
+
+{% if not has_project_permission('service:scale') or not has_project_permission('deployment:rollback') %}
+<p class="small text-muted">Nút bị khóa vì tài khoản hiện tại chưa có quyền Scale hoặc Rollback trong dự án này. Hãy dùng tài khoản chủ dự án hoặc thành viên có quyền tương ứng.</p>
+{% endif %}
 
 {% if app.deployment_mode == 'development' and app.development_fallback_enabled %}
 <div class="alert alert-warning">
@@ -396,6 +402,9 @@
     <div class="card soft-card">
       <div class="card-body p-4">
         <h5 class="mb-3">Lịch sử triển khai</h5>
+        {% if has_project_permission('deployment:rollback') and not rollback_available %}
+        <p class="small text-muted mb-3">Rollback chỉ khả dụng khi có một bản triển khai Production trước đó đã sẵn sàng và còn manifest đã lưu.</p>
+        {% endif %}
         <div class="table-responsive">
           <table class="table table-sm align-middle">
             <thead>
@@ -423,7 +432,7 @@
                 <td>{% if deployment.url %}<a href="{{ deployment.url }}" target="_blank" rel="noopener">{{ deployment.url }}</a>{% else %}-{% endif %}</td>
                 <td>
                   <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('ui.application_deployment_detail', application_id=app.id, deployment_id=deployment.id) }}">Chi tiết</a>
-                  {% if has_project_permission('deployment:rollback') and deployment.rollback_eligible and deployment.status == 'Ready' and deployment.id != app.current_deployment_id %}
+                  {% if has_project_permission('deployment:rollback') and deployment.rollback_eligible and deployment.deployment_mode == 'Production' and deployment.manifest and deployment.status == 'Ready' and deployment.id != app.current_deployment_id %}
                   <form class="d-inline" method="post" action="{{ url_for('ui.application_deployment_rollback', application_id=app.id, deployment_id=deployment.id) }}" onsubmit="return confirm('Rollback về v{{ deployment.version }}?');">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <button class="btn btn-outline-warning btn-sm" type="submit">Rollback</button>

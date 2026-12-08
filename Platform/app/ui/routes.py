@@ -565,6 +565,14 @@ def application_detail(application_id):
             ),
         }
     deployments = list_deployments(application_id)
+    rollback_available = any(
+        deployment.get("rollback_eligible")
+        and deployment.get("deployment_mode") == "Production"
+        and deployment.get("status") == "Ready"
+        and deployment.get("manifest")
+        and deployment.get("id") != application.get("current_deployment_id")
+        for deployment in deployments
+    )
     current_deployment = (
         get_deployment(application.get("current_deployment_id"))
         if application.get("current_deployment_id") else None
@@ -593,6 +601,7 @@ def application_detail(application_id):
         scale_max_replicas=scale_max_replicas,
         service_scale_limits=service_scale_limits,
         deployments=deployments,
+        rollback_available=rollback_available,
         current_deployment=current_deployment,
         latest_pipeline=latest_pipeline,
         registry_status=registry_status,

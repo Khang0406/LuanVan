@@ -166,11 +166,10 @@ class ProjectRBACTests(unittest.TestCase):
             self.assertTrue(has_permission(admin, APPLICATION_CREATE, project.id))
             self.assertTrue(has_permission(admin, APPLICATION_READ, project.id))
             self.assertTrue(has_permission(admin, DEPLOYMENT_EXECUTE, project.id))
-            self.assertTrue(has_permission(admin, MEMBER_MANAGE, project.id))
             self.assertTrue(has_permission(admin, QUOTA_MANAGE, project.id))
             for permission in (
                 APPLICATION_DELETE, APPLICATION_UPDATE,
-                DEPLOYMENT_ROLLBACK, SERVICE_SCALE, PROJECT_MANAGE,
+                DEPLOYMENT_ROLLBACK, SERVICE_SCALE, PROJECT_MANAGE, MEMBER_MANAGE,
             ):
                 self.assertFalse(has_permission(admin, permission, project.id), permission)
                 self.assertNotIn(permission, permission_keys(admin, project.id))
@@ -216,31 +215,14 @@ class ProjectRBACTests(unittest.TestCase):
             session["active_project_id"] = self.project_id
         project_page = client.get(f"/projects/{self.project_id}")
         self.assertEqual(project_page.status_code, 200)
-        self.assertIn("Thêm thành viên hiện có", project_page.get_data(as_text=True))
+        self.assertNotIn("Thêm thành viên hiện có", project_page.get_data(as_text=True))
         self.assertNotIn("Chuyển quyền chủ dự án", project_page.get_data(as_text=True))
-        with self.app.app_context():
-            invitee = User(
-                username="rbac-newmember",
-                email="rbac-newmember@example.com",
-                role="Developer",
-                status=User.STATUS_ACTIVE,
-                active=True,
-            )
-            invitee.set_password("password-123")
-            db.session.add(invitee)
-            db.session.commit()
-            invitee_id = invitee.id
         added = client.post(f"/projects/{self.project_id}/members", data={
             "csrf_token": csrf,
-            "identity": "rbac-newmember",
+            "identity": "rbac-viewer",
             "role": "developer",
         })
-        self.assertEqual(added.status_code, 302)
-        with self.app.app_context():
-            from app.models import ProjectMembership
-            self.assertIsNotNone(ProjectMembership.query.filter_by(
-                project_id=self.project_id, user_id=invitee_id
-            ).first())
+        self.assertEqual(added.status_code, 403)
         application_page = client.get("/applications/alpha-app")
         self.assertEqual(application_page.status_code, 200)
         self.assertIn("Chạy Pipeline</button>", application_page.get_data(as_text=True))
@@ -258,7 +240,15 @@ class ProjectRBACTests(unittest.TestCase):
         self.assertEqual(client.post(
             f"/projects/{self.project_id}/members/{self.memberships['developer']}/role",
             data={"csrf_token": csrf, "role": "viewer"},
-        ).status_code, 302)
+        ).status_code, 403)
+        self.assertEqual(client.post(
+            f"/projects/{self.project_id}/members/{self.memberships['developer']}/status",
+            data={"csrf_token": csrf, "status": "Disabled"},
+        ).status_code, 403)
+        self.assertEqual(client.post(
+            f"/projects/{self.project_id}/members/{self.memberships['developer']}/remove",
+            data={"csrf_token": csrf},
+        ).status_code, 403)
         with patch("app.ui.routes.trigger_pipeline", return_value={"id": "admin-deploy"}) as trigger:
             self.assertEqual(client.post(
                 "/applications/alpha-app/deploy", data={"csrf_token": csrf}
@@ -269,6 +259,172 @@ class ProjectRBACTests(unittest.TestCase):
                 "/api/v1/applications/alpha-app/pipeline",
                 headers={"X-CSRF-Token": csrf},
             ).status_code, 202)
+
+    def test_application_scale_and_rollback_shortcuts_follow_project_permissions(self):
+        operator_page = self.client_for("operator").get("/applications")
+        self.assertEqual(operator_page.status_code, 200)
+        operator_html = operator_page.get_data(as_text=True)
+        self.assertIn('/applications/alpha-app#services">Scale</a>', operator_html)
+        self.assertIn('/applications/alpha-app#deployments">Rollback</a>', operator_html)
+
+        admin_page = self.client_for("admin").get("/applications")
+        self.assertEqual(admin_page.status_code, 200)
+        admin_html = admin_page.get_data(as_text=True)
+        self.assertNotIn('/applications/alpha-app#services">Scale</a>', admin_html)
+        self.assertNotIn('/applications/alpha-app#deployments">Rollback</a>', admin_html)
+        self.assertIn('disabled title="Tài khoản hiện tại không có quyền Scale', admin_html)
+        self.assertIn('disabled title="Tài khoản hiện tại không có quyền Rollback', admin_html)
+
+        with patch("app.ui.routes.get_application_status", return_value={}), \
+             patch("app.ui.routes.get_prometheus_app_metrics", return_value=[{}]), \
+             patch("app.modules.networking.service.application_network_status", return_value={}):
+            detail = self.client_for("operator").get("/applications/alpha-app")
+            admin_detail = self.client_for("admin").get("/applications/alpha-app")
+        self.assertEqual(detail.status_code, 200)
+        detail_html = detail.get_data(as_text=True)
+        self.assertIn('href="#services">Scale</a>', detail_html)
+        self.assertIn('href="#deployments">Rollback</a>', detail_html)
+        self.assertIn('Rollback chỉ khả dụng khi', detail_html)
+        self.assertEqual(admin_detail.status_code, 200)
+        self.assertIn('Nút bị khóa vì tài khoản hiện tại', admin_detail.get_data(as_text=True))
+
+    def test_platform_admin_can_scale_and_rollback_only_owned_project(self):
+        from app.delivery_store import replace_applications
+        from app.models import Project, User
+        from app.modules.authorization.service import (
+            DEPLOYMENT_ROLLBACK, MEMBER_MANAGE, SERVICE_SCALE, has_permission, permission_keys,
+        )
+
+        with self.app.app_context():
+            admin = User.query.filter_by(role="Admin").one()
+            own_project = Project.query.filter_by(owner_user_id=admin.id).first()
+            self.assertIsNotNone(own_project)
+            own_project_id = own_project.id
+            for permission in (SERVICE_SCALE, DEPLOYMENT_ROLLBACK, MEMBER_MANAGE):
+                self.assertTrue(has_permission(admin, permission, own_project_id))
+                self.assertIn(permission, permission_keys(admin, own_project_id))
+                self.assertFalse(has_permission(admin, permission, self.project_id))
+                self.assertNotIn(permission, permission_keys(admin, self.project_id))
+
+        owned_app = application(own_project_id)
+        owned_app["id"] = "admin-owned-app"
+        owned_app["name"] = "admin-owned-app"
+        replace_applications([application(self.project_id), owned_app])
+        client = self.client_for("admin")
+        with client.session_transaction() as session:
+            session["active_project_id"] = own_project_id
+        page = client.get("/applications").get_data(as_text=True)
+        self.assertIn('/applications/admin-owned-app#services">Scale</a>', page)
+        self.assertIn('/applications/admin-owned-app#deployments">Rollback</a>', page)
+        self.assertIn("Thêm thành viên hiện có", client.get(f"/projects/{own_project_id}").get_data(as_text=True))
+
+        csrf = self.csrf(client)
+        self.assertEqual(client.post("/applications/admin-owned-app/scale", data={
+            "csrf_token": csrf, "service": "web", "replicas": "invalid",
+        }).status_code, 302)
+        with patch("app.ui.routes.rollback_application", return_value=(False, "test", None)):
+            self.assertEqual(client.post(
+                "/applications/admin-owned-app/deployments/test/rollback",
+                data={"csrf_token": csrf},
+            ).status_code, 302)
+
+        with client.session_transaction() as session:
+            session["active_project_id"] = self.project_id
+        self.assertEqual(client.post("/applications/alpha-app/scale", data={
+            "csrf_token": csrf, "service": "web", "replicas": "invalid",
+        }).status_code, 403)
+        self.assertEqual(client.post(
+            "/applications/alpha-app/deployments/test/rollback",
+            data={"csrf_token": csrf},
+        ).status_code, 403)
+
+    def test_admin_disables_account_without_changing_password(self):
+        from datetime import timedelta
+
+        from app.db import db
+        from app.models import ApiToken, PasswordResetToken, User
+        from app.modules.auth.service import utcnow
+
+        with self.app.app_context():
+            user = User.query.filter_by(username="rbac-developer").one()
+            user.email_verified_at = utcnow()
+            old_session_identity = user.fs_uniquifier
+            old_password_hash = user.password_hash
+            db.session.add(ApiToken(
+                name="test token", token_prefix="accountdisable",
+                token_hash="a" * 64, user_id=user.id,
+                project_id=self.project_id, scopes_json='["application:read"]',
+                expires_at=utcnow() + timedelta(days=1),
+            ))
+            db.session.add(PasswordResetToken(
+                user_id=user.id, token_hash="b" * 64,
+                expires_at=utcnow() + timedelta(hours=1),
+            ))
+            db.session.commit()
+            user_id = user.id
+
+        admin = self.client_for("admin")
+        csrf = self.csrf(admin)
+        html = admin.get("/admin/users").get_data(as_text=True)
+        self.assertIn("Vô hiệu hóa", html)
+        self.assertNotIn("Reset MK", html)
+        self.assertEqual(admin.post(f"/admin/users/{user_id}/reset", data={
+            "csrf_token": csrf,
+        }).status_code, 404)
+        self.assertEqual(admin.post(f"/admin/users/{user_id}/status", data={
+            "csrf_token": csrf, "action": "disable",
+        }).status_code, 302)
+        with self.app.app_context():
+            user = db.session.get(User, user_id)
+            self.assertEqual(user.status, User.STATUS_DISABLED)
+            self.assertFalse(user.active)
+            self.assertEqual(user.password_hash, old_password_hash)
+            self.assertNotEqual(user.fs_uniquifier, old_session_identity)
+            self.assertIsNotNone(ApiToken.query.filter_by(user_id=user_id).one().revoked_at)
+            self.assertIsNotNone(PasswordResetToken.query.filter_by(user_id=user_id).one().used_at)
+        old_session_response = self.client_for("developer").get("/projects")
+        self.assertEqual(old_session_response.status_code, 302)
+        self.assertIn("/auth/login", old_session_response.location)
+
+        self.assertEqual(admin.post(f"/admin/users/{user_id}/status", data={
+            "csrf_token": csrf, "action": "enable",
+        }).status_code, 302)
+        with self.app.app_context():
+            user = db.session.get(User, user_id)
+            self.assertEqual(user.status, User.STATUS_ACTIVE)
+            self.assertTrue(user.active)
+            self.assertEqual(user.password_hash, old_password_hash)
+            self.assertIsNotNone(ApiToken.query.filter_by(user_id=user_id).one().revoked_at)
+
+        with self.app.app_context():
+            other_admin_id = User.query.filter_by(role="Admin").one().id
+        self.assertEqual(admin.post(f"/admin/users/{other_admin_id}/status", data={
+            "csrf_token": csrf, "action": "disable",
+        }).status_code, 403)
+
+    def test_reactivating_unverified_account_requires_email_verification(self):
+        from app.db import db
+        from app.models import User
+
+        with self.app.app_context():
+            pending = User(
+                username="rbac-pending", email="rbac-pending@example.com",
+                role="Developer", status=User.STATUS_PENDING,
+            )
+            pending.set_password("password-123")
+            db.session.add(pending)
+            db.session.commit()
+            pending_id = pending.id
+        admin = self.client_for("admin")
+        csrf = self.csrf(admin)
+        for action in ("disable", "enable"):
+            self.assertEqual(admin.post(f"/admin/users/{pending_id}/status", data={
+                "csrf_token": csrf, "action": action,
+            }).status_code, 302)
+        with self.app.app_context():
+            pending = db.session.get(User, pending_id)
+            self.assertEqual(pending.status, User.STATUS_PENDING)
+            self.assertFalse(pending.active)
 
     def test_operator_can_scale_but_cannot_delete_or_manage_members(self):
         client = self.client_for("operator")

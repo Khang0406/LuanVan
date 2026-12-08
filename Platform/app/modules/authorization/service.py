@@ -50,10 +50,14 @@ PLATFORM_ADMIN_PROJECT_PERMISSIONS = {
     APPLICATION_CREATE,
     APPLICATION_READ,
     DEPLOYMENT_EXECUTE,
-    MEMBER_MANAGE,
     MONITORING_READ,
     AUDIT_READ,
     QUOTA_MANAGE,
+}
+PLATFORM_ADMIN_OWN_PROJECT_OPERATIONS = {
+    DEPLOYMENT_ROLLBACK,
+    SERVICE_SCALE,
+    MEMBER_MANAGE,
 }
 
 ROLE_DEFINITIONS = {
@@ -190,6 +194,18 @@ def is_project_owner(user: Any, project_id: int | None) -> bool:
     )
 
 
+def platform_admin_permissions(user: Any, project_id: int | None) -> set[str]:
+    if project_id is None:
+        return set()
+    permissions = set(PLATFORM_ADMIN_PROJECT_PERMISSIONS)
+    # Legacy projects may belong to the platform admin. Allow operation only
+    # in those owned projects; admin access to other projects remains read-only
+    # for scale and rollback.
+    if is_project_owner(user, project_id):
+        permissions.update(PLATFORM_ADMIN_OWN_PROJECT_OPERATIONS)
+    return permissions
+
+
 def has_permission(user: Any, permission: str, project_id: int | None) -> bool:
     if permission not in PERMISSIONS:
         return False
@@ -199,7 +215,7 @@ def has_permission(user: Any, permission: str, project_id: int | None) -> bool:
         if project_id != token_project_id or permission not in (token_scopes or set()):
             return False
         if getattr(user, "platform_admin", False):
-            return permission in PLATFORM_ADMIN_PROJECT_PERMISSIONS
+            return permission in platform_admin_permissions(user, project_id)
         membership = get_membership(user, project_id)
         if permission in OWNER_ONLY_PERMISSIONS and not is_project_owner(
             user, project_id
@@ -211,7 +227,7 @@ def has_permission(user: Any, permission: str, project_id: int | None) -> bool:
             and any(item.key == permission for item in membership.role.permissions)
         )
     if getattr(user, "is_admin", False):
-        return project_id is not None and permission in PLATFORM_ADMIN_PROJECT_PERMISSIONS
+        return permission in platform_admin_permissions(user, project_id)
     if project_id is None:
         return False
     membership = get_membership(user, project_id)
@@ -229,7 +245,7 @@ def permission_keys(user: Any, project_id: int | None) -> set[str]:
         if project_id != token_project_id:
             return set()
         if getattr(user, "platform_admin", False):
-            return token_scopes & PLATFORM_ADMIN_PROJECT_PERMISSIONS
+            return token_scopes & platform_admin_permissions(user, project_id)
         membership = get_membership(user, project_id)
         role_permissions = (
             {item.key for item in membership.role.permissions}
@@ -240,7 +256,7 @@ def permission_keys(user: Any, project_id: int | None) -> set[str]:
             role_permissions -= OWNER_ONLY_PERMISSIONS
         return token_scopes & role_permissions
     if getattr(user, "is_admin", False):
-        return set(PLATFORM_ADMIN_PROJECT_PERMISSIONS) if project_id is not None else set()
+        return platform_admin_permissions(user, project_id)
     if project_id is None:
         return set()
     membership = get_membership(user, project_id)
