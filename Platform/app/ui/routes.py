@@ -45,6 +45,7 @@ from app.modules.servers.service import (
     test_multiple_servers,
     test_ssh,
     test_sudo_nopasswd,
+    update_server_management_ip,
 )
 
 from app.modules.pipeline.engine import (
@@ -173,6 +174,31 @@ def server_detail(server_id):
     if not server:
         abort(404)
     return render_template("servers/detail.html", server=server)
+
+
+@ui_bp.post("/servers/<server_id>/management-ip")
+@login_required
+@role_required("Admin")
+def server_management_ip_update(server_id):
+    server = find_server(server_id)
+    if server is None:
+        abort(404)
+    new_ip = request.form.get("management_ip", "").strip()
+    try:
+        updated = update_server_management_ip(server_id, new_ip)
+        if updated["ip"] != server["ip"]:
+            record_audit(
+                "SERVER_MANAGEMENT_IP_UPDATE", server_id, "SUCCESS",
+                "Đã cập nhật địa chỉ SSH của máy chủ.",
+                metadata={"old_ip": server["ip"], "new_ip": updated["ip"]},
+            )
+            flash("Đã cập nhật External IP. Hãy chạy lại Test SSH và Test Ansible.", "success")
+        else:
+            flash("External IP không thay đổi.", "info")
+    except ValueError as exc:
+        record_audit("SERVER_MANAGEMENT_IP_UPDATE", server_id, "FAILED", str(exc))
+        flash(str(exc), "danger")
+    return redirect(url_for("ui.server_detail", server_id=server_id))
 
 
 @ui_bp.post("/servers/<server_id>/delete")

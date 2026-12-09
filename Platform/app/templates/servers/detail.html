@@ -40,6 +40,16 @@
 
         <hr>
 
+        <h6 class="mb-2">Cập nhật External IP sau khi bật lại máy ảo</h6>
+        <form method="post" action="{{ url_for('ui.server_management_ip_update', server_id=server.id) }}" class="row g-2 align-items-end mb-3">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <div class="col-sm-8"><label class="form-label small" for="management-ip">IP dùng để SSH</label><input class="form-control form-control-sm" id="management-ip" name="management_ip" value="{{ server.ip }}" inputmode="decimal" required></div>
+          <div class="col-sm-4"><button class="btn btn-outline-primary btn-sm w-100" type="submit">Cập nhật IP</button></div>
+        </form>
+        <p class="form-text">Chỉ đổi địa chỉ kết nối từ Platform. Internal IP, dữ liệu cụm và node K3s vẫn giữ nguyên.</p>
+
+        <hr>
+
         <h6 class="mb-2">Test kết nối</h6>
         <div class="d-flex flex-wrap gap-2 mb-3">
           <form method="post" action="{{ url_for('ui.server_test_ssh', server_id=server.id) }}">

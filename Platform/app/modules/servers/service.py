@@ -1,4 +1,5 @@
 import subprocess
+from ipaddress import IPv4Address, AddressValueError
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -8,7 +9,7 @@ from app.security import temporary_ansible_extra_vars
 
 from app.config import BASE_DIR
 from app.db import db
-from app.models import InfrastructureServer
+from app.models import InfrastructureCluster, InfrastructureServer
 
 DATA_DIR = BASE_DIR / "app" / "data"
 
@@ -190,6 +191,42 @@ def update_server(updated_server: dict[str, Any]) -> None:
     _apply_server_values(model, updated_server)
     model.updated_at = datetime.now(timezone.utc)
     db.session.commit()
+
+
+def update_server_management_ip(server_id: str, new_ip: str) -> dict[str, Any]:
+    """Update the SSH endpoint while retaining the server and K3s node identity."""
+    model = db.session.get(InfrastructureServer, server_id)
+    if model is None:
+        raise ValueError("Không tìm thấy máy chủ.")
+    try:
+        address = str(IPv4Address(new_ip.strip()))
+    except (AddressValueError, ValueError) as exc:
+        raise ValueError("External IP phải là địa chỉ IPv4 hợp lệ.") from exc
+    other = InfrastructureServer.query.filter(
+        InfrastructureServer.management_ip == address,
+        InfrastructureServer.id != server_id,
+    ).first()
+    if other is not None:
+        raise ValueError("External IP đã thuộc máy chủ khác trong inventory.")
+    if model.management_ip == address:
+        return _server_dict(model)
+    old_ip = model.management_ip
+    model.management_ip = address
+    model.status = "New"
+    model.ssh_status = ""
+    model.ansible_status = ""
+    model.sudo_status = ""
+    model.last_check = None
+    model.last_output = ""
+    model.preview = "Chưa kiểm tra địa chỉ mới"
+    model.updated_at = datetime.now(timezone.utc)
+    if model.cluster_id and model.role.lower() == "master":
+        cluster = db.session.get(InfrastructureCluster, model.cluster_id)
+        if cluster and cluster.master_ip == old_ip:
+            cluster.master_ip = address
+            cluster.updated_at = datetime.now(timezone.utc)
+    db.session.commit()
+    return _server_dict(model)
 
 
 def _ssh_key_args(server: dict[str, Any]) -> list[str]:
