@@ -117,6 +117,7 @@
     <div class="card soft-card" id="monitoring">
       <div class="card-body p-4">
         <div class="d-flex justify-content-between align-items-center mb-3"><h5 class="mb-0">Pod và node trên Kubernetes</h5>{% if has_project_permission('monitoring:read') %}<a class="btn btn-outline-primary btn-sm" href="{{ url_for('ui.monitoring_application_pods', application_id=app.id) }}">Xem trạng thái và sự kiện Pod</a>{% endif %}</div>
+        {% if has_project_permission('monitoring:read') %}<p class="small text-muted" id="app-metrics-updated" aria-live="polite">Số liệu tự cập nhật khi trang đang mở.</p>{% endif %}
         {% if cluster_status.raw_error %}
           <div class="alert alert-warning" style="white-space: pre-wrap;">{{ cluster_status.raw_error }}</div>
         {% endif %}
@@ -140,12 +141,11 @@
             </div>
           </div>
         </div>
-        {% if application_metric %}
         <div class="row g-3 mt-1">
-          <div class="col-md-3"><div class="border rounded p-3"><div class="text-muted small">CPU ứng dụng</div><strong>{{ application_metric.cpu_millicores or 0 }} m</strong></div></div>
-          <div class="col-md-3"><div class="border rounded p-3"><div class="text-muted small">RAM ứng dụng</div><strong>{{ ((application_metric.memory_bytes or 0) / 1048576)|round(1) }} MiB</strong></div></div>
-          <div class="col-md-3"><div class="border rounded p-3"><div class="text-muted small">Sẵn sàng / mong muốn</div><strong>{{ application_metric.ready_replicas|default(application_metric.ready_pods, true) }}/{{ application_metric.desired_replicas|default(application_metric.total_pods, true) }}</strong></div></div>
-          <div class="col-md-3"><div class="border rounded p-3"><div class="text-muted small">Số lần khởi động lại</div><strong>{{ application_metric.restarts or 0 }}</strong></div></div>
+          <div class="col-md-3"><div class="border rounded p-3"><div class="text-muted small">CPU ứng dụng</div><strong><span id="app-live-cpu">{{ application_metric.cpu_millicores or 0 }}</span> m</strong></div></div>
+          <div class="col-md-3"><div class="border rounded p-3"><div class="text-muted small">RAM ứng dụng</div><strong><span id="app-live-memory">{{ ((application_metric.memory_bytes or 0) / 1048576)|round(1) }}</span> MiB</strong></div></div>
+          <div class="col-md-3"><div class="border rounded p-3"><div class="text-muted small">Sẵn sàng / mong muốn</div><strong id="app-live-ready">{{ application_metric.ready_replicas|default(application_metric.ready_pods|default(0), true) }}/{{ application_metric.desired_replicas|default(application_metric.total_pods|default(0), true) }}</strong></div></div>
+          <div class="col-md-3"><div class="border rounded p-3"><div class="text-muted small">Số lần khởi động lại</div><strong id="app-live-restarts">{{ application_metric.restarts or 0 }}</strong></div></div>
         </div>
         <div class="small text-muted mt-2">
           Nguồn số liệu: {{ application_metric.metric_source or '-' }} · Phiên bản: {{ application_metric.deployment_version or '-' }}
@@ -165,7 +165,6 @@
             {% endfor %}</tbody>
           </table>
         </div>
-        {% endif %}
         {% endif %}
         {% if scale_events %}
         <h6 class="mt-3">Sự kiện scale của HPA</h6>
@@ -424,5 +423,42 @@ function fetchManifest() {
     .then(r => r.json()).then(d => { pre.textContent = d.manifest; })
     .catch(e => { pre.textContent = 'Không tải được manifest: ' + e; });
 }
+{% if has_project_permission('monitoring:read') %}
+(function () {
+  const appId = {{ app.id|tojson }};
+  const endpoint = {{ url_for('ui.monitoring_api_metrics')|tojson }};
+  const cpu = document.getElementById('app-live-cpu');
+  const memory = document.getElementById('app-live-memory');
+  const ready = document.getElementById('app-live-ready');
+  const restarts = document.getElementById('app-live-restarts');
+  const updated = document.getElementById('app-metrics-updated');
+  let loading = false;
+  async function refreshApplicationMetrics() {
+    if (document.hidden || loading) return;
+    loading = true;
+    try {
+      const response = await fetch(endpoint, {credentials: 'same-origin', cache: 'no-store'});
+      if (!response.ok) throw new Error('Không tải được số liệu');
+      const data = await response.json();
+      const metric = (data.app_metrics || []).find(item => item.app_id === appId);
+      if (!metric) throw new Error('Chưa có số liệu cho ứng dụng');
+      if (cpu) cpu.textContent = Number(metric.cpu_millicores || 0).toFixed(2).replace(/\.00$/, '');
+      if (memory) memory.textContent = (Number(metric.memory_bytes || 0) / 1048576).toFixed(1);
+      if (ready) ready.textContent = (metric.ready_replicas ?? metric.ready_pods ?? 0) + '/' + (metric.desired_replicas ?? metric.total_pods ?? 0);
+      if (restarts) restarts.textContent = metric.restarts || 0;
+      updated.textContent = 'Đã cập nhật lúc ' + (data.fetched_at || '--:--:--') + ' · tự cập nhật mỗi 10 giây';
+    } catch (error) {
+      updated.textContent = 'Tạm thời không cập nhật được số liệu; sẽ thử lại.';
+    } finally {
+      loading = false;
+    }
+  }
+  refreshApplicationMetrics();
+  setInterval(refreshApplicationMetrics, 10000);
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden) refreshApplicationMetrics();
+  });
+})();
+{% endif %}
 </script>
 {% endblock %}

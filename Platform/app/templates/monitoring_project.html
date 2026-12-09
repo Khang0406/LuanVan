@@ -51,8 +51,11 @@
 
 <script>
 (function () {
+  var loading = false;
   function refresh() {
-    fetch({{ url_for('ui.monitoring_api_metrics')|tojson }}, {credentials: 'same-origin'})
+    if (document.hidden || loading) return;
+    loading = true;
+    fetch({{ url_for('ui.monitoring_api_metrics')|tojson }}, {credentials: 'same-origin', cache: 'no-store'})
       .then(function (response) { if (!response.ok) throw new Error('Không tải được dữ liệu'); return response.json(); })
       .then(function (data) {
         if (data.project.id !== {{ project.id|tojson }}) return;
@@ -90,9 +93,13 @@
             .forEach(function (value) { row.insertCell().textContent = value; });
         });
       })
-      .catch(function () { document.getElementById('monitoring-updated').textContent = 'Tạm thời không cập nhật được'; });
+      .catch(function () { document.getElementById('monitoring-updated').textContent = 'Tạm thời không cập nhật được'; })
+      .finally(function () { loading = false; });
   }
-  setInterval(refresh, 30000);
+  setInterval(refresh, 10000);
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden) refresh();
+  });
 })();
 </script>
 {% endblock %}
