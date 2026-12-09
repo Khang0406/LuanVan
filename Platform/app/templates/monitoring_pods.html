@@ -1,0 +1,31 @@
+{% extends 'base.html' %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-start mb-4">
+  <div><h1>Giám sát Pod</h1><p class="text-muted mb-0">Ứng dụng <strong>{{ application.name }}</strong> · Namespace <code>{{ application.namespace }}</code></p></div>
+  <div class="d-flex gap-2"><a class="btn btn-outline-primary" href="{{ url_for('ui.monitoring_application_pods', application_id=application.id) }}">Làm mới</a><a class="btn btn-outline-secondary" href="{{ url_for('ui.monitoring') }}">Quay lại giám sát</a></div>
+</div>
+{% if error %}<div class="alert alert-warning" role="alert">Không lấy được trạng thái Pod: {{ error }}</div>{% endif %}
+<div class="card soft-card mb-4"><div class="card-body p-4">
+  <h4>Trạng thái hiện tại</h4>
+  <p class="text-muted small">Phase cho biết Pod đang ở bước nào; Ready cho biết Pod đã sẵn sàng phục vụ hay chưa.</p>
+  <div class="table-responsive"><table class="table table-sm align-middle mb-0"><thead><tr><th>Pod</th><th>Phase</th><th>Ready</th><th>Node</th><th>Khởi động lại</th><th>Lý do / thông báo</th><th>Tạo lúc</th><th>Nhật ký</th></tr></thead><tbody>
+    {% for pod in pods %}<tr>
+      <td><code>{{ pod.name }}</code></td>
+      <td><span class="badge text-bg-{{ 'success' if pod.phase == 'Running' else 'danger' if pod.phase == 'Failed' else 'warning' }}">{{ pod.phase_label }}</span></td>
+      <td><span class="badge text-bg-{{ 'success' if pod.ready else 'warning' }}">{{ 'Sẵn sàng' if pod.ready else 'Chưa sẵn sàng' }}</span></td>
+      <td>{{ pod.node or 'Chưa được xếp lịch' }}</td><td>{{ pod.restarts }}</td>
+      <td class="small" style="white-space:pre-wrap;word-break:break-word">{{ pod.reason or '-' }}</td>
+      <td class="small">{{ pod.created_at or '-' }}</td>
+      <td><a href="{{ url_for('ui.application_logs', application_id=application.id, pod=pod.name) }}">Mở nhật ký</a></td>
+    </tr>{% else %}<tr><td colspan="8" class="text-muted">Chưa có Pod của ứng dụng trong Kubernetes.</td></tr>{% endfor %}
+  </tbody></table></div>
+</div></div>
+<div class="card soft-card"><div class="card-body p-4">
+  <h4>Kubernetes Events gần đây</h4>
+  {% if event_error %}<div class="alert alert-warning">Không lấy được sự kiện: {{ event_error }}</div>{% endif %}
+  <div class="table-responsive"><table class="table table-sm align-middle mb-0"><thead><tr><th>Thời gian</th><th>Pod</th><th>Mức độ</th><th>Lý do</th><th>Thông báo</th><th>Số lần</th></tr></thead><tbody>
+    {% for event in events %}<tr><td class="small">{{ event.time or '-' }}</td><td><code>{{ event.pod }}</code></td><td><span class="badge text-bg-{{ 'warning' if event.type == 'Warning' else 'secondary' }}">{{ 'Cảnh báo' if event.type == 'Warning' else 'Thông tin' }}</span></td><td>{{ event.reason or '-' }}</td><td class="small" style="white-space:pre-wrap;word-break:break-word">{{ event.message }}</td><td>{{ event.count }}</td></tr>
+    {% else %}<tr><td colspan="6" class="text-muted">Chưa có sự kiện gần đây của các Pod đang hiển thị.</td></tr>{% endfor %}
+  </tbody></table></div>
+</div></div>
+{% endblock %}

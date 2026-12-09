@@ -116,7 +116,7 @@
 
     <div class="card soft-card" id="monitoring">
       <div class="card-body p-4">
-        <h5 class="mb-3">Pod và node trên Kubernetes</h5>
+        <div class="d-flex justify-content-between align-items-center mb-3"><h5 class="mb-0">Pod và node trên Kubernetes</h5>{% if has_project_permission('monitoring:read') %}<a class="btn btn-outline-primary btn-sm" href="{{ url_for('ui.monitoring_application_pods', application_id=app.id) }}">Xem trạng thái và sự kiện Pod</a>{% endif %}</div>
         {% if cluster_status.raw_error %}
           <div class="alert alert-warning" style="white-space: pre-wrap;">{{ cluster_status.raw_error }}</div>
         {% endif %}
@@ -210,6 +210,7 @@
           <div class="d-flex justify-content-between">
             <strong>{{ service.name }}</strong>
             <div>
+              {% if has_project_permission('application:update') %}<a class="btn btn-outline-primary btn-sm me-1" href="{{ url_for('ui.application_service_edit', application_id=app.id, service_name=service.name) }}">Sửa cấu hình</a>{% endif %}
               <span class="badge text-bg-light">{{ service.service_type }}</span>
               {% if service.get('public') == false %}<span class="badge text-bg-secondary">Nội bộ</span>{% endif %}
             </div>

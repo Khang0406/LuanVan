@@ -126,6 +126,61 @@ class ProjectRBACTests(unittest.TestCase):
         with client.session_transaction() as session:
             return session["_csrf_token"]
 
+    def test_service_configuration_edit_requires_permission_and_validates_input(self):
+        from app.modules.applications.service import find_application, save_application
+
+        path = "/applications/alpha-app/services/web/edit"
+        owner = self.client_for("owner")
+        viewer = self.client_for("viewer")
+        self.assertEqual(viewer.get(path).status_code, 403)
+        self.assertEqual(viewer.post(path, data={"csrf_token": self.csrf(viewer)}).status_code, 403)
+        self.assertNotIn("Cấu hình dịch vụ", viewer.get("/applications").get_data(as_text=True))
+        self.assertIn("Cấu hình dịch vụ", owner.get("/applications").get_data(as_text=True))
+        self.assertEqual(owner.get(path).status_code, 200)
+
+        with self.app.app_context():
+            application = find_application("alpha-app")
+            application["services"][0]["env"] = [{"name": "DB_PASSWORD", "value": "private-value"}]
+            application["services"][0]["secret_refs"] = [{"name": "API_TOKEN", "key": "API_TOKEN"}]
+            save_application(application)
+        page = owner.get(path)
+        self.assertNotIn(b"private-value", page.data)
+
+        valid = {
+            "csrf_token": self.csrf(owner),
+            "container_port": "8080", "cpu_request": "100m", "cpu_limit": "500m",
+            "memory_request": "128Mi", "memory_limit": "512Mi",
+            "probe_mode": "http", "health_path": "/health", "env": "APP_ENV=production",
+        }
+        response = owner.post(path, data=valid)
+        self.assertEqual(response.status_code, 302)
+        with self.app.app_context():
+            service = find_application("alpha-app")["services"][0]
+            self.assertEqual(service["container_port"], 8080)
+            self.assertEqual(service["readinessProbe"]["port"], 8080)
+            self.assertEqual(service["env"], [
+                {"name": "APP_ENV", "value": "production"},
+                {"name": "DB_PASSWORD", "value": "***"},
+            ])
+            self.assertEqual(service["secret_refs"], [{"name": "API_TOKEN", "key": "API_TOKEN"}])
+            from app.modules.deployments.manifest import build_manifest
+
+            manifest = build_manifest(find_application("alpha-app"))
+            self.assertIn("containerPort: 8080", manifest)
+            self.assertIn("targetPort: 8080", manifest)
+            self.assertIn("path: \"/health\"", manifest)
+            self.assertIn("port: 8080", manifest)
+
+        for invalid in (
+            dict(valid, container_port="70000"),
+            dict(valid, cpu_request="600m"),
+            dict(valid, env="API_TOKEN=must-use-secret"),
+            dict(valid, probe_mode="http", health_path="health"),
+        ):
+            self.assertEqual(owner.post(path, data=invalid).status_code, 302)
+        with self.app.app_context():
+            self.assertEqual(find_application("alpha-app")["services"][0]["container_port"], 8080)
+
     def test_permission_matrix_and_different_role_per_project(self):
         from app.db import db
         from app.models import User
@@ -317,7 +372,8 @@ class ProjectRBACTests(unittest.TestCase):
         from app.delivery_store import replace_applications
         from app.models import Project, User
         from app.modules.authorization.service import (
-            DEPLOYMENT_ROLLBACK, MEMBER_MANAGE, SERVICE_SCALE, has_permission, permission_keys,
+            APPLICATION_UPDATE, DEPLOYMENT_ROLLBACK, MEMBER_MANAGE, SERVICE_SCALE,
+            has_permission, permission_keys,
         )
 
         with self.app.app_context():
@@ -325,7 +381,7 @@ class ProjectRBACTests(unittest.TestCase):
             own_project = Project.query.filter_by(owner_user_id=admin.id).first()
             self.assertIsNotNone(own_project)
             own_project_id = own_project.id
-            for permission in (SERVICE_SCALE, DEPLOYMENT_ROLLBACK, MEMBER_MANAGE):
+            for permission in (APPLICATION_UPDATE, SERVICE_SCALE, DEPLOYMENT_ROLLBACK, MEMBER_MANAGE):
                 self.assertTrue(has_permission(admin, permission, own_project_id))
                 self.assertIn(permission, permission_keys(admin, own_project_id))
                 self.assertFalse(has_permission(admin, permission, self.project_id))
@@ -342,6 +398,13 @@ class ProjectRBACTests(unittest.TestCase):
         self.assertIn('/applications/admin-owned-app#services">Scale</a>', page)
         self.assertIn('/applications/admin-owned-app/deployment-history">Rollback</a>', page)
         self.assertIn("Thêm thành viên hiện có", client.get(f"/projects/{own_project_id}").get_data(as_text=True))
+        self.assertIn(
+            '/applications/admin-owned-app/services/web/edit',
+            client.get('/applications/admin-owned-app').get_data(as_text=True),
+        )
+        self.assertEqual(
+            client.get('/applications/admin-owned-app/services/web/edit').status_code, 200
+        )
 
         csrf = self.csrf(client)
         self.assertEqual(client.post("/applications/admin-owned-app/scale", data={
@@ -362,6 +425,7 @@ class ProjectRBACTests(unittest.TestCase):
             "/applications/alpha-app/deployments/test/rollback",
             data={"csrf_token": csrf},
         ).status_code, 403)
+        self.assertEqual(client.get('/applications/alpha-app/services/web/edit').status_code, 403)
 
     def test_admin_disables_account_without_changing_password(self):
         from datetime import timedelta

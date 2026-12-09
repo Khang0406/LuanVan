@@ -37,11 +37,11 @@
 
 <div class="card soft-card"><div class="card-body">
   <h4>Sức khỏe ứng dụng</h4>
-  <p class="text-muted small">Chọn tên ứng dụng để xem từng Pod đang chạy trên node nào.</p>
+  <p class="text-muted small">Chọn tên ứng dụng để xem trạng thái, node và Kubernetes Events của từng Pod.</p>
   <div class="table-responsive"><table class="table align-middle mb-0"><thead><tr><th>Ứng dụng</th><th>Pod</th><th>Khởi động lại</th><th>Trạng thái</th></tr></thead>
     <tbody id="project-app-metrics">
     {% for app in app_metrics %}
-      <tr><td><a href="{{ url_for('ui.application_detail', application_id=app.app_id) }}#monitoring">{{ app.app_name or app.app_id }}</a></td><td>{{ app.ready_pods }}/{{ app.total_pods }}</td><td>{{ app.restarts }}</td><td>{{ {'Healthy': 'Ổn định', 'Degraded': 'Suy giảm', 'Unhealthy': 'Không ổn định'}.get(app.status, app.status) }}</td></tr>
+      <tr><td><a href="{{ url_for('ui.monitoring_application_pods', application_id=app.app_id) }}">{{ app.app_name or app.app_id }}</a></td><td>{{ app.ready_pods }}/{{ app.total_pods }}</td><td>{{ app.restarts }}</td><td>{{ {'Healthy': 'Ổn định', 'Degraded': 'Suy giảm', 'Unhealthy': 'Không ổn định'}.get(app.status, app.status) }}</td></tr>
     {% else %}
       <tr><td colspan="4" class="text-muted">Chưa có ứng dụng được triển khai.</td></tr>
     {% endfor %}
@@ -82,7 +82,7 @@
         data.app_metrics.forEach(function (app) {
           var row = body.insertRow();
           var link = document.createElement('a');
-          link.href = {{ url_for('ui.applications')|tojson }} + '/' + encodeURIComponent(app.app_id) + '#monitoring';
+          link.href = {{ url_for('ui.monitoring')|tojson }} + '/applications/' + encodeURIComponent(app.app_id) + '/pods';
           link.textContent = app.app_name || app.app_id;
           row.insertCell().appendChild(link);
           [app.ready_pods + '/' + app.total_pods, app.restarts,

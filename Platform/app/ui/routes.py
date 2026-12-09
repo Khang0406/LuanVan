@@ -6,6 +6,7 @@ from flask_login import current_user, login_required
 from werkzeug.exceptions import HTTPException
 
 from app.modules.applications.service import (
+    add_activity,
     build_pipeline_steps,
     create_application,
     delete_application,
@@ -15,6 +16,7 @@ from app.modules.applications.service import (
     save_application,
     summarize_runtime,
 )
+from app.modules.applications.configuration import editable_env, update_service_configuration
 from app.modules.clusters.service import build_cluster_inventory, install_kubernetes, load_clusters
 from app.modules.deployments.kubectl import (
     delete_application_workloads,
@@ -89,6 +91,7 @@ from app.modules.projects.service import get_active_project, list_accessible_pro
 from app.modules.quotas.service import (
     QuotaConfigurationError,
     QuotaExceeded,
+    validate_application_replacement,
     build_quota_dashboard,
     validate_scale,
 )
@@ -631,6 +634,47 @@ def application_deploy(application_id):
         record_audit("APPLICATION_DEPLOY", application["id"], "FAILED", str(exc))
         flash(f"Không thể khởi động deploy pipeline: {exc}", "danger")
     return redirect(url_for("ui.application_detail", application_id=application_id))
+
+
+@ui_bp.route("/applications/<application_id>/services/<service_name>/edit", methods=["GET", "POST"])
+@login_required
+def application_service_edit(application_id, service_name):
+    application = _get_authorized_application(application_id, APPLICATION_UPDATE)
+    service = next(
+        (item for item in application.get("services", []) if item.get("name") == service_name),
+        None,
+    )
+    if service is None:
+        abort(404)
+    if request.method == "GET":
+        return render_template(
+            "applications/edit_service.html",
+            app=application,
+            service=service,
+            env_text=editable_env(service),
+        )
+    try:
+        from app.db import db
+
+        proposed = update_service_configuration(application, service_name, request.form)
+        validate_application_replacement(application, proposed)
+        add_activity(proposed, "CONFIG_UPDATE", f"Đã sửa cấu hình service {service_name}.")
+        save_application(proposed)
+        db.session.commit()
+        record_audit(
+            "APPLICATION_CONFIG_UPDATE", application_id, "SUCCESS",
+            f"Đã sửa cấu hình service {service_name}.",
+            metadata={"project_id": application.get("project_id"), "service": service_name},
+        )
+        flash("Đã lưu cấu hình. Bấm Triển khai / Áp dụng để cập nhật trên Kubernetes.", "success")
+        return redirect(url_for("ui.application_detail", application_id=application_id) + "#services")
+    except (ValueError, QuotaConfigurationError, QuotaExceeded) as exc:
+        from app.db import db
+
+        db.session.rollback()
+        record_audit("APPLICATION_CONFIG_UPDATE", application_id, "FAILED", str(exc))
+        flash(str(exc), "danger")
+        return redirect(url_for("ui.application_service_edit", application_id=application_id, service_name=service_name))
 
 
 @ui_bp.post("/applications/<application_id>/network")
@@ -1392,6 +1436,18 @@ def monitoring():
         alerts=data["alerts"],
         alert_counts=data["alert_counts"],
         grafana_embed=data["grafana_embed"],
+    )
+
+
+@ui_bp.get("/monitoring/applications/<application_id>/pods")
+@login_required
+def monitoring_application_pods(application_id):
+    application = _get_authorized_application(application_id, MONITORING_READ)
+    from app.modules.monitoring.pods import collect_application_pods
+
+    observations = collect_application_pods(application)
+    return render_template(
+        "monitoring_pods.html", application=application, **observations
     )
 
 

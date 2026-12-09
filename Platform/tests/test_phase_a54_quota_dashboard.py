@@ -251,6 +251,46 @@ class QuotaDashboardTests(unittest.TestCase):
             "cpu_millicores": 125, "memory_mib": 64.0,
         })
 
+    def test_pod_monitoring_shows_ready_reason_node_and_scoped_events(self):
+        import json
+
+        self.save_application()
+        pod_payload = {"items": [{
+            "metadata": {"name": "dashboard-app-web-abc", "uid": "pod-1", "creationTimestamp": "2026-12-09T01:00:00Z"},
+            "spec": {"nodeName": "ubuntu-2"},
+            "status": {
+                "phase": "Running", "conditions": [{"type": "Ready", "status": "False"}],
+                "containerStatuses": [{"ready": False, "restartCount": 2,
+                                       "state": {"waiting": {"reason": "CrashLoopBackOff", "message": "Ứng dụng thoát sớm"}}}],
+            },
+        }]}
+        event_payload = {"items": [
+            {"involvedObject": {"kind": "Pod", "name": "dashboard-app-web-abc", "uid": "pod-1"},
+             "type": "Warning", "reason": "BackOff", "message": "Đang khởi động lại container", "count": 3,
+             "lastTimestamp": "2026-12-09T01:01:00Z"},
+            {"involvedObject": {"kind": "Pod", "name": "other-app-web", "uid": "other-pod"},
+             "type": "Warning", "reason": "PrivateEvent", "message": "Sự kiện ứng dụng khác"},
+        ]}
+        with patch("app.modules.monitoring.pods.run_kubectl", side_effect=[
+            (True, json.dumps(pod_payload)), (True, json.dumps(event_payload)),
+        ]) as kubectl:
+            response = self.client_for("owner").get("/monitoring/applications/dashboard-app/pods")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("Chưa sẵn sàng".encode(), response.data)
+        self.assertIn(b"ubuntu-2", response.data)
+        self.assertIn(b"CrashLoopBackOff", response.data)
+        self.assertIn(b"BackOff", response.data)
+        self.assertNotIn(b"PrivateEvent", response.data)
+        self.assertEqual(kubectl.call_count, 2)
+
+    def test_pod_monitoring_rejects_outsider_before_kubectl(self):
+        self.save_application()
+        with patch("app.modules.monitoring.pods.run_kubectl") as kubectl:
+            response = self.client_for("outsider").get("/monitoring/applications/dashboard-app/pods")
+        self.assertEqual(response.status_code, 404)
+        kubectl.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()
