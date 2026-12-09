@@ -9,6 +9,7 @@ from app.modules.authorization.service import (
     PERMISSIONS,
     PROJECT_MANAGE,
     QUOTA_MANAGE,
+    SUBSCRIPTION_REQUEST,
     has_permission,
     permission_keys,
     role_options,
@@ -165,7 +166,7 @@ def project_subscription(project_id: int):
         submit_upgrade_request,
     )
 
-    can_request = has_permission(current_user, PROJECT_MANAGE, project.id)
+    can_request = has_permission(current_user, SUBSCRIPTION_REQUEST, project.id)
     if request.method == "POST":
         if not can_request:
             abort(403)
@@ -175,7 +176,6 @@ def project_subscription(project_id: int):
                 current_user,
                 request.form.get("plan", ""),
                 request.form.get("reason", ""),
-                request.form,
             )
         except SubscriptionError as exc:
             record_audit(
@@ -215,7 +215,6 @@ def project_subscription(project_id: int):
         "projects/subscription.html",
         project=project,
         subscription=subscription,
-        current_limits=dashboard["limits"],
         quota_resources=dashboard["resources"],
         quota_summary=dashboard["summary"],
         plans=list_plans(),
@@ -225,6 +224,12 @@ def project_subscription(project_id: int):
         pending_request=pending_request,
         history=list_subscription_history(project.id),
         can_request=can_request,
+        can_cancel_request=bool(
+            pending_request and can_request and (
+                pending_request.requested_by_user_id == current_user.id
+                or project.owner_user_id == current_user.id
+            )
+        ),
         can_sync=has_permission(current_user, QUOTA_MANAGE, project.id),
     )
 
@@ -237,11 +242,16 @@ def project_subscription_request_cancel(project_id: int, request_id: int):
     project = get_accessible_project(current_user, project_id)
     if not project:
         abort(404)
-    if not can_manage_project(current_user, project):
+    if not has_permission(current_user, SUBSCRIPTION_REQUEST, project.id):
         abort(403)
     upgrade_request = db.session.get(SubscriptionUpgradeRequest, request_id)
     if not upgrade_request or upgrade_request.project_id != project.id:
         abort(404)
+    if (
+        upgrade_request.requested_by_user_id != current_user.id
+        and project.owner_user_id != current_user.id
+    ):
+        abort(403)
 
     from app.modules.subscriptions.service import (
         SubscriptionError,
@@ -264,7 +274,7 @@ def project_subscription_request_cancel(project_id: int, request_id: int):
             "SUBSCRIPTION_REQUEST_CANCEL",
             str(item.id),
             "SUCCESS",
-            "Owner đã rút yêu cầu thay đổi gói.",
+            "Đã rút yêu cầu thay đổi gói.",
             metadata={"project_id": project.id, "request_id": item.id},
         )
         flash("Đã rút yêu cầu thay đổi gói.", "success")

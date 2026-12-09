@@ -2,6 +2,7 @@ import shutil
 import subprocess
 import os
 import secrets
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -206,7 +207,18 @@ def build_cluster_inventory(selected_nodes: list[dict[str, str]]) -> tuple[bool,
 
     content = "\n".join(lines)
     GENERATED_INVENTORY.parent.mkdir(parents=True, exist_ok=True)
-    GENERATED_INVENTORY.write_text(content, encoding="utf-8")
+    # Ansible needs the real values, so the local inventory must be private.
+    # Replace atomically to avoid leaving a partially written or public file.
+    descriptor, temporary_path = tempfile.mkstemp(
+        prefix=".cluster-", suffix=".ini", dir=GENERATED_INVENTORY.parent
+    )
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+            stream.write(content)
+        os.replace(temporary_path, GENERATED_INVENTORY)
+    finally:
+        if os.path.exists(temporary_path):
+            os.unlink(temporary_path)
     safe_content = content.replace(token, "<redacted>").replace(grafana_password, "<redacted>")
     return True, f"Đã sinh inventory: {GENERATED_INVENTORY.relative_to(BASE_DIR)}", safe_content
 

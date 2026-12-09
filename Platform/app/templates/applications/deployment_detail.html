@@ -4,7 +4,7 @@
     <h1>{{ app.name }} — Bản triển khai v{{ deployment.version }}</h1>
     <p class="text-muted mb-0"><code>{{ deployment.id }}</code></p>
   </div>
-  <a class="btn btn-outline-secondary" href="{{ url_for('ui.application_detail', application_id=app.id) }}#deployments">Lịch sử triển khai</a>
+  <a class="btn btn-outline-secondary" href="{{ url_for('ui.application_deployment_history', application_id=app.id) }}">Lịch sử triển khai</a>
 </div>
 
 <div class="row g-4">

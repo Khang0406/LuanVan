@@ -80,8 +80,10 @@ class GcpClusterInventoryTests(unittest.TestCase):
                 service, "GRAFANA_PASSWORD_PATH", root / "grafana-password"
             ), patch.object(service, "find_server", side_effect=servers.get):
                 success, _message, content = service.build_cluster_inventory(nodes)
+                inventory_mode = (root / "cluster.ini").stat().st_mode & 0o777
 
         self.assertTrue(success)
+        self.assertEqual(inventory_mode, 0o600)
         self.assertIn(
             "ubuntu-1 ansible_host=35.197.137.78 k3s_node_ip=10.148.0.2",
             content,

@@ -265,13 +265,13 @@ class ProjectRBACTests(unittest.TestCase):
         self.assertEqual(operator_page.status_code, 200)
         operator_html = operator_page.get_data(as_text=True)
         self.assertIn('/applications/alpha-app#services">Scale</a>', operator_html)
-        self.assertIn('/applications/alpha-app#deployments">Rollback</a>', operator_html)
+        self.assertIn('/applications/alpha-app/deployment-history">Rollback</a>', operator_html)
 
         admin_page = self.client_for("admin").get("/applications")
         self.assertEqual(admin_page.status_code, 200)
         admin_html = admin_page.get_data(as_text=True)
         self.assertNotIn('/applications/alpha-app#services">Scale</a>', admin_html)
-        self.assertNotIn('/applications/alpha-app#deployments">Rollback</a>', admin_html)
+        self.assertNotIn('/applications/alpha-app/deployment-history">Rollback</a>', admin_html)
         self.assertIn('disabled title="Tài khoản hiện tại không có quyền Scale', admin_html)
         self.assertIn('disabled title="Tài khoản hiện tại không có quyền Rollback', admin_html)
 
@@ -283,10 +283,35 @@ class ProjectRBACTests(unittest.TestCase):
         self.assertEqual(detail.status_code, 200)
         detail_html = detail.get_data(as_text=True)
         self.assertIn('href="#services">Scale</a>', detail_html)
-        self.assertIn('href="#deployments">Rollback</a>', detail_html)
-        self.assertIn('Rollback chỉ khả dụng khi', detail_html)
+        self.assertIn('href="/applications/alpha-app/deployment-history">Rollback</a>', detail_html)
+        self.assertNotIn('id="deployments"', detail_html)
+        self.assertNotIn('id="activity"', detail_html)
+        self.assertNotIn('<h5 class="mb-3">Lịch sử triển khai</h5>', detail_html)
+        history = self.client_for("operator").get("/applications/alpha-app/deployment-history")
+        self.assertEqual(history.status_code, 200)
+        self.assertIn('Rollback khả dụng khi', history.get_data(as_text=True))
         self.assertEqual(admin_detail.status_code, 200)
         self.assertIn('Nút bị khóa vì tài khoản hiện tại', admin_detail.get_data(as_text=True))
+
+    def test_application_activity_history_is_separate_and_filterable(self):
+        from app.modules.applications.service import save_application, find_application
+
+        application_data = find_application("alpha-app")
+        application_data["activity_logs"] = [
+            {"type": "SCALE", "status": "Done", "time": "2026-09-18 12:00", "message": "Đã tăng bản sao"},
+            {"type": "DEPLOY", "status": "Failed", "time": "2026-09-18 11:00", "message": "Triển khai lỗi"},
+        ]
+        save_application(application_data)
+
+        client = self.client_for("developer")
+        page = client.get("/applications/alpha-app/activity-history?status=Failed")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn("Triển khai lỗi".encode(), page.data)
+        self.assertNotIn("Đã tăng bản sao".encode(), page.data)
+        self.assertEqual(
+            self.client_for("viewer").get("/applications/alpha-app/activity-history").status_code,
+            200,
+        )
 
     def test_platform_admin_can_scale_and_rollback_only_owned_project(self):
         from app.delivery_store import replace_applications
@@ -315,7 +340,7 @@ class ProjectRBACTests(unittest.TestCase):
             session["active_project_id"] = own_project_id
         page = client.get("/applications").get_data(as_text=True)
         self.assertIn('/applications/admin-owned-app#services">Scale</a>', page)
-        self.assertIn('/applications/admin-owned-app#deployments">Rollback</a>', page)
+        self.assertIn('/applications/admin-owned-app/deployment-history">Rollback</a>', page)
         self.assertIn("Thêm thành viên hiện có", client.get(f"/projects/{own_project_id}").get_data(as_text=True))
 
         csrf = self.csrf(client)
@@ -676,6 +701,8 @@ class ProjectRBACTests(unittest.TestCase):
         self.assertIn(b"run-failed", pipeline.data)
         self.assertNotIn(b"run-success", pipeline.data)
         self.assertNotIn(b"run-beta-secret", pipeline.data)
+        self.assertIn("Tạo image", pipeline.get_data(as_text=True))
+        self.assertNotIn("BUILD stage", pipeline.get_data(as_text=True))
         operator = self.client_for("operator")
         forged_project = operator.get(f"/cicd?project_id={self.beta_id}&status=Failed")
         self.assertIn(b"run-failed", forged_project.data)

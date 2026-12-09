@@ -23,6 +23,7 @@ SERVICE_SCALE = "service:scale"
 MONITORING_READ = "monitoring:read"
 AUDIT_READ = "audit:read"
 QUOTA_MANAGE = "quota:manage"
+SUBSCRIPTION_REQUEST = "subscription:request"
 
 PERMISSIONS = {
     PROJECT_MANAGE: "Cập nhật cấu hình project.",
@@ -37,6 +38,7 @@ PERMISSIONS = {
     MONITORING_READ: "Xem metric và log của application.",
     AUDIT_READ: "Xem audit log thuộc project.",
     QUOTA_MANAGE: "Quản lý quota project (dùng ở A.5).",
+    SUBSCRIPTION_REQUEST: "Gửi yêu cầu thay đổi gói sử dụng cho project.",
 }
 
 ROLE_PROJECT_ADMIN = "project_admin"
@@ -58,6 +60,7 @@ PLATFORM_ADMIN_OWN_PROJECT_OPERATIONS = {
     DEPLOYMENT_ROLLBACK,
     SERVICE_SCALE,
     MEMBER_MANAGE,
+    SUBSCRIPTION_REQUEST,
 }
 
 ROLE_DEFINITIONS = {
@@ -78,6 +81,7 @@ ROLE_DEFINITIONS = {
             DEPLOYMENT_ROLLBACK,
             SERVICE_SCALE,
             MONITORING_READ,
+            SUBSCRIPTION_REQUEST,
         },
     },
     ROLE_OPERATOR: {

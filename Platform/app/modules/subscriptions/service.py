@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from typing import Any, Mapping
 
 from app.db import db
+from app.modules.authorization.service import SUBSCRIPTION_REQUEST, has_permission
 from app.models import (
     Project,
     ProjectSubscription,
@@ -17,7 +18,7 @@ from app.models import (
 
 PLAN_BASIC = "basic"
 PLAN_PRO = "pro"
-PLAN_CUSTOM = "custom"
+AVAILABLE_PLAN_KEYS = {PLAN_BASIC, PLAN_PRO}
 
 LIMIT_FIELDS = {
     "max_applications": "Số application",
@@ -51,7 +52,7 @@ PLAN_DEFINITIONS = {
         },
     },
     PLAN_PRO: {
-        "name": "Pro/VIP",
+        "name": "Pro",
         "description": "Gói mở rộng cho workload nhiều service.",
         "is_custom": False,
         "limits": {
@@ -67,12 +68,6 @@ PLAN_DEFINITIONS = {
             "storage_mib": 102400,
         },
     },
-    PLAN_CUSTOM: {
-        "name": "Custom",
-        "description": "Hạn mức riêng do Platform Admin phê duyệt.",
-        "is_custom": True,
-        "limits": {},
-    },
 }
 
 
@@ -84,12 +79,9 @@ def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _require_project_owner(project: Project, actor: User) -> None:
-    """Protect subscription mutations even when called outside the web route."""
-    if not getattr(actor, "is_admin", False) and project.owner_user_id != actor.id:
-        raise SubscriptionError(
-            "Chỉ Owner của project mới được gửi hoặc rút yêu cầu thay đổi gói."
-        )
+def _require_upgrade_request_permission(project: Project, actor: User) -> None:
+    if not has_permission(actor, SUBSCRIPTION_REQUEST, project.id):
+        raise SubscriptionError("Bạn không có quyền gửi yêu cầu thay đổi gói cho dự án này.")
 
 
 def _require_platform_admin(actor: User) -> None:
@@ -144,6 +136,8 @@ def subscription_limits(subscription: ProjectSubscription) -> dict[str, int]:
 
 
 def get_plan(plan_key: str) -> SubscriptionPlan:
+    if plan_key not in AVAILABLE_PLAN_KEYS:
+        raise SubscriptionError("Gói sử dụng không hợp lệ hoặc đã ngừng hoạt động.")
     plan = SubscriptionPlan.query.filter_by(key=plan_key, active=True).first()
     if plan is None:
         raise SubscriptionError("Gói sử dụng không hợp lệ hoặc đã ngừng hoạt động.")
@@ -151,8 +145,11 @@ def get_plan(plan_key: str) -> SubscriptionPlan:
 
 
 def list_plans() -> list[SubscriptionPlan]:
-    order = {PLAN_BASIC: 0, PLAN_PRO: 1, PLAN_CUSTOM: 2}
-    plans = SubscriptionPlan.query.filter_by(active=True).all()
+    order = {PLAN_BASIC: 0, PLAN_PRO: 1}
+    plans = SubscriptionPlan.query.filter(
+        SubscriptionPlan.active.is_(True),
+        SubscriptionPlan.key.in_(AVAILABLE_PLAN_KEYS),
+    ).all()
     return sorted(plans, key=lambda item: (order.get(item.key, 99), item.name))
 
 
@@ -170,6 +167,10 @@ def ensure_subscription_catalog() -> None:
         plan.is_custom = definition["is_custom"]
         plan.active = True
         plans[key] = plan
+    # Keep the legacy row for historical references, but stop offering it.
+    legacy_custom = SubscriptionPlan.query.filter_by(key="custom").first()
+    if legacy_custom is not None:
+        legacy_custom.active = False
     db.session.flush()
 
     basic = plans[PLAN_BASIC]
@@ -234,9 +235,8 @@ def submit_upgrade_request(
     actor: User,
     plan_key: str,
     reason: str,
-    custom_values: Mapping[str, Any] | None = None,
 ) -> SubscriptionUpgradeRequest:
-    _require_project_owner(project, actor)
+    _require_upgrade_request_permission(project, actor)
     # Serialize per-project request creation so only one pending request exists.
     Project.query.filter_by(id=project.id).with_for_update().one()
     pending = SubscriptionUpgradeRequest.query.filter_by(
@@ -246,7 +246,7 @@ def submit_upgrade_request(
     if pending:
         raise SubscriptionError("Project đã có một yêu cầu đang chờ xử lý.")
     plan = get_plan(plan_key)
-    limits = validate_limits(custom_values or {}) if plan.is_custom else plan_limits(plan)
+    limits = plan_limits(plan)
     clean_reason = reason.strip()
     if len(clean_reason) < 10 or len(clean_reason) > 1000:
         raise SubscriptionError("Lý do nâng cấp phải có từ 10 đến 1000 ký tự.")
@@ -279,13 +279,15 @@ def cancel_upgrade_request(
     )
     if item is None:
         raise SubscriptionError("Yêu cầu nâng cấp không tồn tại.")
-    _require_project_owner(item.project, actor)
+    _require_upgrade_request_permission(item.project, actor)
+    if item.requested_by_user_id != actor.id and item.project.owner_user_id != actor.id:
+        raise SubscriptionError("Chỉ người gửi hoặc chủ dự án mới được rút yêu cầu.")
     if item.status != SubscriptionUpgradeRequest.STATUS_PENDING:
         raise SubscriptionError("Chỉ có thể rút yêu cầu đang chờ xử lý.")
     item.status = SubscriptionUpgradeRequest.STATUS_CANCELLED
     item.reviewed_by_user_id = actor.id
     item.reviewed_at = _utcnow()
-    item.admin_note = "Owner đã rút yêu cầu trước khi Admin xử lý."
+    item.admin_note = "Yêu cầu đã được rút trước khi Admin xử lý."
     db.session.commit()
     return item
 
@@ -353,6 +355,8 @@ def review_upgrade_request(
     clean_note = admin_note.strip()[:1000]
     now = _utcnow()
     if decision == "approve":
+        if item.requested_plan.key not in AVAILABLE_PLAN_KEYS:
+            raise SubscriptionError("Gói này đã ngừng hoạt động; hãy từ chối yêu cầu.")
         limits = decode_limits(item.requested_limits_json)
         validate_limits(limits)
         _apply_plan(
@@ -381,11 +385,10 @@ def assign_plan(
     project: Project,
     actor: User,
     plan_key: str,
-    custom_values: Mapping[str, Any] | None = None,
 ) -> ProjectSubscription:
     _require_platform_admin(actor)
     plan = get_plan(plan_key)
-    limits = validate_limits(custom_values or {}) if plan.is_custom else plan_limits(plan)
+    limits = plan_limits(plan)
     now = _utcnow()
     for pending in SubscriptionUpgradeRequest.query.filter_by(
         project_id=project.id,

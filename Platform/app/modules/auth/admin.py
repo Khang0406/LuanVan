@@ -1,4 +1,4 @@
-from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
+from flask import Blueprint, abort, flash, jsonify, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 
 from app.db import db
@@ -9,6 +9,7 @@ from app.models import (
 from app.modules.audit.service import record_audit
 from app.modules.auth.routes import role_required
 from app.modules.auth.service import clear_login_failures, revoke_user_sessions, utcnow
+from app.security import generate_csrf_token
 
 admin_bp = Blueprint("admin", __name__, url_prefix="/admin")
 
@@ -99,7 +100,6 @@ def user_status(user_id):
 @role_required("Admin")
 def subscription_requests():
     from app.modules.subscriptions.service import (
-        LIMIT_FIELDS,
         list_plans,
         list_upgrade_requests,
     )
@@ -130,8 +130,17 @@ def subscription_requests():
         projects=projects,
         project_dashboards=project_dashboards,
         plans=list_plans(),
-        limit_fields=LIMIT_FIELDS,
     )
+
+
+@admin_bp.get("/subscriptions/csrf-token")
+@login_required
+@role_required("Admin")
+def subscription_csrf_token():
+    """Refresh the token for a still-open Admin subscription page."""
+    response = jsonify({"csrf_token": generate_csrf_token()})
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @admin_bp.post("/subscriptions/requests/<int:request_id>/review")
@@ -157,11 +166,15 @@ def subscription_request_review(request_id: int):
         )
         flash(str(exc), "danger")
     else:
+        status_label = {
+            SubscriptionUpgradeRequest.STATUS_APPROVED: "đã duyệt",
+            SubscriptionUpgradeRequest.STATUS_REJECTED: "đã từ chối",
+        }.get(item.status, item.status)
         record_audit(
             "SUBSCRIPTION_REQUEST_REVIEW",
             str(item.id),
             "SUCCESS",
-            f"Yêu cầu được {item.status.lower()}.",
+            f"Yêu cầu {status_label}.",
             metadata={
                 "project_id": item.project_id,
                 "request_id": item.id,
@@ -169,7 +182,7 @@ def subscription_request_review(request_id: int):
                 "plan": item.requested_plan.key,
             },
         )
-        flash(f"Đã cập nhật yêu cầu thành {item.status}.", "success")
+        flash(f"Yêu cầu {status_label}.", "success")
         if item.status == SubscriptionUpgradeRequest.STATUS_APPROVED:
             sync_result = _sync_project_quota_after_plan_change(item.project)
             if sync_result and sync_result["status"] != "Synced":
@@ -200,7 +213,6 @@ def subscription_assign():
             project,
             current_user,
             request.form.get("plan", ""),
-            request.form,
         )
     except SubscriptionError as exc:
         record_audit(

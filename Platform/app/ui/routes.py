@@ -3,6 +3,7 @@ from typing import Any
 
 from flask import Blueprint, abort, current_app, flash, jsonify, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
+from werkzeug.exceptions import HTTPException
 
 from app.modules.applications.service import (
     build_pipeline_steps,
@@ -88,6 +89,7 @@ from app.modules.projects.service import get_active_project, list_accessible_pro
 from app.modules.quotas.service import (
     QuotaConfigurationError,
     QuotaExceeded,
+    build_quota_dashboard,
     validate_scale,
 )
 from app.modules.audit.service import load_audit_logs, record_audit
@@ -564,15 +566,6 @@ def application_detail(application_id):
                 deployment.get("status", {}).get("availableReplicas", 0) or 0
             ),
         }
-    deployments = list_deployments(application_id)
-    rollback_available = any(
-        deployment.get("rollback_eligible")
-        and deployment.get("deployment_mode") == "Production"
-        and deployment.get("status") == "Ready"
-        and deployment.get("manifest")
-        and deployment.get("id") != application.get("current_deployment_id")
-        for deployment in deployments
-    )
     current_deployment = (
         get_deployment(application.get("current_deployment_id"))
         if application.get("current_deployment_id") else None
@@ -600,8 +593,6 @@ def application_detail(application_id):
         deployment_runtime=deployment_runtime,
         scale_max_replicas=scale_max_replicas,
         service_scale_limits=service_scale_limits,
-        deployments=deployments,
-        rollback_available=rollback_available,
         current_deployment=current_deployment,
         latest_pipeline=latest_pipeline,
         registry_status=registry_status,
@@ -710,7 +701,7 @@ def application_deployment_rollback(application_id, deployment_id):
         )
     else:
         flash(f"Rollback thất bại: {message}", "danger")
-    return redirect(url_for("ui.application_detail", application_id=application_id))
+    return redirect(url_for("ui.application_deployment_history", application_id=application_id))
 
 
 @ui_bp.post("/applications/<application_id>/registry-credential")
@@ -956,6 +947,48 @@ def application_pipeline_history(application_id):
     application = _get_authorized_application(application_id)
     runs = load_pipeline_runs(application_id)
     return render_template("applications/pipeline.html", app=application, runs=runs)
+
+
+@ui_bp.get("/applications/<application_id>/deployment-history")
+@login_required
+def application_deployment_history(application_id):
+    application = _get_authorized_application(application_id)
+    deployments = list_deployments(application_id)
+    rollback_available = any(
+        deployment.get("rollback_eligible")
+        and deployment.get("deployment_mode") == "Production"
+        and deployment.get("status") == "Ready"
+        and deployment.get("manifest")
+        and deployment.get("id") != application.get("current_deployment_id")
+        for deployment in deployments
+    )
+    return render_template(
+        "applications/deployment_history.html", app=application,
+        deployments=deployments, rollback_available=rollback_available,
+    )
+
+
+@ui_bp.get("/applications/<application_id>/activity-history")
+@login_required
+def application_activity_history(application_id):
+    application = _get_authorized_application(application_id)
+    status = request.args.get("status", "").strip()
+    event_type = request.args.get("type", "").strip()
+    logs = application.get("activity_logs", [])
+    statuses = sorted({str(log.get("status", "")) for log in logs if log.get("status")})
+    event_types = sorted({str(log.get("type", "")) for log in logs if log.get("type")})
+    if status not in statuses:
+        status = ""
+    if event_type not in event_types:
+        event_type = ""
+    logs = [log for log in logs if (not status or log.get("status") == status)
+            and (not event_type or log.get("type") == event_type)]
+    logs, page, pages, total = paginate(logs)
+    return render_template(
+        "applications/activity_history.html", app=application, logs=logs,
+        statuses=statuses, event_types=event_types, status=status,
+        event_type=event_type, page=page, pages=pages, total=total,
+    )
 
 
 @ui_bp.get("/applications/<application_id>/manifest")
@@ -1272,6 +1305,10 @@ def _get_monitoring_data(user: Any | None = None) -> dict[str, Any]:
         "ready_pods": ready_pods,
         "pod_health_pct": round(ready_pods / max(total_pods, 1) * 100, 1),
     }
+    runtime_usage = {
+        "cpu_millicores": round(sum(a.get("cpu_millicores", 0) for a in app_metrics_list), 2),
+        "memory_mib": round(sum(a.get("memory_bytes", 0) for a in app_metrics_list) / (1024 * 1024), 1),
+    }
 
     # --- alerts ---
     all_alerts: list[dict[str, Any]] = []
@@ -1307,12 +1344,16 @@ def _get_monitoring_data(user: Any | None = None) -> dict[str, Any]:
     except Exception:
         pass
 
-    # --- grafana ---
+    # A Grafana dashboard can query cluster-wide metrics. Project members use
+    # the scoped application and quota data below instead.
     grafana_embed: str = ""
-    try:
-        grafana_embed = get_grafana_embed_url() or ""
-    except Exception:
-        pass
+    if actor.is_admin:
+        try:
+            grafana_embed = get_grafana_embed_url() or ""
+        except Exception:
+            pass
+
+    quota = build_quota_dashboard(project, applications=apps) if not actor.is_admin else None
 
     # --- ring buffer ---
     try:
@@ -1325,9 +1366,12 @@ def _get_monitoring_data(user: Any | None = None) -> dict[str, Any]:
         "app_metrics": app_metrics_list,
         "applications": apps,
         "summary": summary,
+        "runtime_usage": runtime_usage,
         "alerts": all_alerts,
         "alert_counts": alert_counts,
         "grafana_embed": grafana_embed,
+        "project": {"id": project.id, "name": project.name},
+        "quota": quota,
         "fetched_at": datetime.now().strftime("%H:%M:%S"),
     }
 
@@ -1336,6 +1380,8 @@ def _get_monitoring_data(user: Any | None = None) -> dict[str, Any]:
 @login_required
 def monitoring():
     data = _get_monitoring_data()
+    if not current_user.is_admin:
+        return render_template("monitoring_project.html", **data)
     return render_template(
         "monitoring.html",
         servers=load_servers() if current_user.is_admin else [],
@@ -1355,6 +1401,8 @@ def monitoring_api_metrics():
     """JSON endpoint for real-time AJAX polling. Always returns valid JSON."""
     try:
         return jsonify(_get_monitoring_data())
+    except HTTPException:
+        raise
     except Exception as exc:
         current_app.logger.exception("monitoring_api_metrics failed")
         return jsonify({"error": str(exc), "fetched_at": ""}), 500
@@ -1482,6 +1530,8 @@ def monitoring_refresh():
 @login_required
 def monitoring_grafana():
     """Render Grafana embedded iframe page."""
+    if not current_user.is_admin:
+        return redirect(url_for("ui.monitoring"))
     data = _get_monitoring_data()
     grafana_embed = get_grafana_embed_url() or data.get("grafana_embed", "")
     return render_template(

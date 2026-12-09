@@ -40,7 +40,7 @@
             <button class="btn btn-primary btn-sm" type="submit">Triển khai</button>
           </form>{% endif %}
           {% if has_project_permission('service:scale') %}<a class="btn btn-outline-primary btn-sm" href="{{ url_for('ui.application_detail', application_id=app.id) }}#services">Scale</a>{% else %}<button class="btn btn-outline-secondary btn-sm" type="button" disabled title="Tài khoản hiện tại không có quyền Scale trong dự án này">Scale</button>{% endif %}
-          {% if has_project_permission('deployment:rollback') %}<a class="btn btn-outline-warning btn-sm" href="{{ url_for('ui.application_detail', application_id=app.id) }}#deployments">Rollback</a>{% else %}<button class="btn btn-outline-secondary btn-sm" type="button" disabled title="Tài khoản hiện tại không có quyền Rollback trong dự án này">Rollback</button>{% endif %}
+          {% if has_project_permission('deployment:rollback') %}<a class="btn btn-outline-warning btn-sm" href="{{ url_for('ui.application_deployment_history', application_id=app.id) }}">Rollback</a>{% else %}<button class="btn btn-outline-secondary btn-sm" type="button" disabled title="Tài khoản hiện tại không có quyền Rollback trong dự án này">Rollback</button>{% endif %}
           <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('ui.application_logs', application_id=app.id) }}">Nhật ký</a>
           {% if has_project_permission('application:delete') %}<form method="post" action="{{ url_for('ui.application_delete', application_id=app.id) }}" onsubmit="return confirm('Xóa application {{ app.name }}? Hành động này sẽ xóa namespace K8s và toàn bộ dữ liệu liên quan.');">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

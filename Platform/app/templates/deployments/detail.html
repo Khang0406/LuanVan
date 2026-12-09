@@ -32,7 +32,7 @@
               <td>
                 <a class="btn btn-sm btn-outline-primary" href="{{ url_for('ui.application_detail', application_id=app.id) }}#services">Scale</a>
                 <a class="btn btn-sm btn-outline-warning" href="{{ url_for('ui.application_detail', application_id=app.id) }}#overview">Quản lý</a>
-                <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('ui.application_detail', application_id=app.id) }}#deployments">Rollback</a>
+                <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('ui.application_deployment_history', application_id=app.id) }}">Rollback</a>
               </td>
             </tr>
             {% endfor %}
