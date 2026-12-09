@@ -301,7 +301,7 @@ class LogsAndNotificationTests(unittest.TestCase):
         alert = {"fingerprint": "quota-project-1", "type": "PROJECT_QUOTA_HIGH"}
         with patch.dict("os.environ", env, clear=True), \
              patch("app.redis_client.is_available", return_value=True), \
-             patch("app.worker.celery_app.control.ping", return_value=[{"worker": {"ok": "pong"}}]), \
+             patch("app.worker.workers_support_task", return_value=True), \
              patch("app.worker.celery_app.send_task") as queued, \
              patch("app.modules.monitoring.notifications.send_alert_email") as direct:
             success, _ = dispatch_alert_email(alert, ["owner@example.com"])
@@ -310,6 +310,24 @@ class LogsAndNotificationTests(unittest.TestCase):
         self.assertEqual(queued.call_args.args[0], "platform.send_monitoring_alert_email")
         self.assertEqual(queued.call_args.kwargs["args"][1], ["owner@example.com"])
         direct.assert_not_called()
+
+    def test_old_worker_is_not_sent_new_email_tasks(self):
+        from app.worker import workers_support_task
+
+        with patch("app.worker.celery_app.control.inspect") as inspect:
+            inspect.return_value.registered.return_value = {
+                "old-worker": ["platform.run_pipeline"],
+            }
+            self.assertFalse(workers_support_task("platform.send_account_status_email"))
+            inspect.return_value.registered.return_value = {
+                "new-worker": ["platform.run_pipeline", "platform.send_account_status_email"],
+            }
+            self.assertTrue(workers_support_task("platform.send_account_status_email"))
+            inspect.return_value.registered.return_value = {
+                "new-worker": ["platform.send_account_status_email"],
+                "old-worker": ["platform.run_pipeline"],
+            }
+            self.assertFalse(workers_support_task("platform.send_account_status_email"))
 
 
 if __name__ == "__main__":

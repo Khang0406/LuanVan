@@ -74,6 +74,17 @@ celery_app.conf.update(
 )
 
 
+def workers_support_task(task_name: str) -> bool:
+    """Avoid sending a new task to workers still running an older code version."""
+    try:
+        registered = celery_app.control.inspect(timeout=1).registered()
+    except Exception:
+        return False
+    return bool(registered) and all(
+        task_name in task_names for task_names in registered.values()
+    )
+
+
 @celery_app.task(name="platform.send_account_status_email")
 def send_account_status_email_task(
     email: str, username: str, action: str, changed_at: str

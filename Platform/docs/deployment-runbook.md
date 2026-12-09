@@ -77,8 +77,10 @@ Chạy một alert `Firing`, sau đó `Resolved`; xác nhận hai email theo tr�
 không gửi lặp khi metric không đổi và không gửi sang chủ dự án khác.
 Khi Redis/Celery sẵn sàng, email cảnh báo cũng đi qua worker; xem audit
 `MONITORING_ALERT_EMAIL_DELIVERY` để phân biệt đã xếp hàng với đã gửi thật.
-Nếu Redis hoạt động nhưng worker không phản hồi, Web thử gửi SMTP trực tiếp để
-tránh giữ email vô thời hạn trong hàng đợi.
+Nếu Redis hoạt động nhưng worker không phản hồi hoặc chưa đăng ký task email
+mới, Web thử gửi SMTP trực tiếp. Sau khi cập nhật code, khởi động lại cả Web và
+worker; kiểm tra task được đăng ký bằng
+`celery -A app.worker.celery_app inspect registered` (sau khi nạp `.env`).
 
 Vào **Admin → Người dùng**, vô hiệu hóa rồi kích hoạt lại một tài khoản thử.
 Người đó phải nhận email sau mỗi thay đổi; trạng thái tài khoản vẫn được lưu khi

@@ -71,9 +71,9 @@ def dispatch_alert_email(
 
     if is_available():
         try:
-            from app.worker import celery_app
+            from app.worker import celery_app, workers_support_task
 
-            if celery_app.control.ping(timeout=1):
+            if workers_support_task("platform.send_monitoring_alert_email"):
                 celery_app.send_task(
                     "platform.send_monitoring_alert_email",
                     args=[alert, recipients],

@@ -201,9 +201,9 @@ def dispatch_account_status_email(user: User, action: str) -> tuple[bool, str]:
 
         if is_available():
             try:
-                from app.worker import celery_app
+                from app.worker import celery_app, workers_support_task
 
-                if celery_app.control.ping(timeout=1):
+                if workers_support_task("platform.send_account_status_email"):
                     celery_app.send_task(
                         "platform.send_account_status_email",
                         args=[user.email, user.username, action, changed_at],

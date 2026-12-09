@@ -212,7 +212,7 @@ class ProjectRBACTests(unittest.TestCase):
             user = User.query.filter_by(username="rbac-developer").one()
             self.app.config.update(MAIL_BACKEND="smtp", MAIL_DEFAULT_SENDER="platform@example.com")
             with patch("app.redis_client.is_available", return_value=True), \
-                 patch("app.worker.celery_app.control.ping", return_value=[{"worker": {"ok": "pong"}}]), \
+                 patch("app.worker.workers_support_task", return_value=True), \
                  patch("app.worker.celery_app.send_task") as queued, \
                  patch("app.modules.auth.service.send_account_status_email") as direct:
                 success, _ = dispatch_account_status_email(user, "disable")
@@ -232,7 +232,7 @@ class ProjectRBACTests(unittest.TestCase):
             user = User.query.filter_by(username="rbac-developer").one()
             self.app.config.update(MAIL_BACKEND="smtp", MAIL_DEFAULT_SENDER="platform@example.com")
             with patch("app.redis_client.is_available", return_value=True), \
-                 patch("app.worker.celery_app.control.ping", return_value=[]), \
+                 patch("app.worker.workers_support_task", return_value=False), \
                  patch("app.worker.celery_app.send_task") as queued, \
                  patch("app.modules.auth.service.send_account_status_email", return_value=(True, "sent")) as direct:
                 success, _ = dispatch_account_status_email(user, "disable")
