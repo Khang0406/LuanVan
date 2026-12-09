@@ -129,6 +129,54 @@ class MonitoringMetricTests(unittest.TestCase):
 
 
 class AlertLifecycleTests(unittest.TestCase):
+    def test_concurrent_refreshes_send_one_transition(self):
+        from concurrent.futures import ThreadPoolExecutor
+        import time
+
+        applications = [{"id": "concurrent-app"}]
+        metrics = [{"app_id": "concurrent-app", "namespace": "test",
+                    "total_pods": 1, "ready_pods": 0, "restarts": 0,
+                    "pods": [], "hpas": []}]
+        saved = []
+
+        def save(alerts):
+            saved[:] = alerts
+
+        def delayed_send(*_args, **_kwargs):
+            time.sleep(0.05)
+            return True, "sent"
+
+        with patch("app.redis_client.get_redis", return_value=None), \
+             patch("app.modules.monitoring.alerting.load_alerts", side_effect=lambda: list(saved)), \
+             patch("app.modules.monitoring.alerting.save_alerts", side_effect=save), \
+             patch("app.modules.monitoring.alerting.dispatch_alert_email", side_effect=delayed_send) as send:
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                list(pool.map(
+                    lambda _: collect_and_persist(applications, nodes=[], app_metrics=metrics),
+                    range(2),
+                ))
+
+        self.assertEqual(send.call_count, 1)
+
+    def test_project_quota_alert_resolves_after_last_application_is_removed(self):
+        saved = [{
+            "fingerprint": "project-quota", "state": "Firing",
+            "type": "PROJECT_QUOTA_HIGH", "project_id": 42,
+            "message": "Quota high", "application_id": "",
+        }]
+
+        def save(alerts):
+            saved[:] = alerts
+
+        with patch("app.redis_client.get_redis", return_value=None), \
+             patch("app.modules.monitoring.alerting.load_alerts", side_effect=lambda: list(saved)), \
+             patch("app.modules.monitoring.alerting.save_alerts", side_effect=save), \
+             patch("app.modules.monitoring.alerting.dispatch_alert_email", return_value=(True, "sent")) as send:
+            collect_and_persist([], nodes=[], app_metrics=[], project_id=42)
+
+        self.assertEqual(saved[0]["state"], "Resolved")
+        send.assert_called_once()
+
     def test_hpa_at_max_fires_and_then_resolves_without_repeat(self):
         apps = [{"id": "phase3-app"}]
         firing_metrics = [{
@@ -147,7 +195,7 @@ class AlertLifecycleTests(unittest.TestCase):
 
         with patch("app.modules.monitoring.alerting.load_alerts", side_effect=lambda: list(saved)), \
              patch("app.modules.monitoring.alerting.save_alerts", side_effect=save), \
-             patch("app.modules.monitoring.alerting.send_alert_email", return_value=(True, "sent")) as send:
+             patch("app.modules.monitoring.alerting.dispatch_alert_email", return_value=(True, "sent")) as send:
             collect_and_persist(apps, nodes=[], app_metrics=firing_metrics)
             collect_and_persist(apps, nodes=[], app_metrics=firing_metrics)
             collect_and_persist(apps, nodes=[], app_metrics=healthy_metrics)
@@ -171,7 +219,7 @@ class AlertLifecycleTests(unittest.TestCase):
             side_effect=lambda: list(saved),
         ), patch(
             "app.modules.monitoring.alerting.save_alerts", side_effect=save
-        ), patch("app.modules.monitoring.alerting.send_alert_email") as send:
+        ), patch("app.modules.monitoring.alerting.dispatch_alert_email") as send:
             collect_and_persist(
                 [{"id": "alpha-app"}], nodes=[], app_metrics=[]
             )
@@ -230,6 +278,38 @@ class LogsAndNotificationTests(unittest.TestCase):
         self.assertTrue(success)
         sent_message = smtp.send_message.call_args.args[0]
         self.assertIn("Resolved", sent_message["Subject"])
+
+    def test_alert_email_can_use_project_owner_without_global_recipient(self):
+        smtp = MagicMock()
+        smtp.return_value.__enter__.return_value = smtp
+        env = {"SMTP_HOST": "smtp.example", "SMTP_PORT": "25",
+               "SMTP_FROM": "platform@example.com", "SMTP_STARTTLS": "false"}
+        with patch.dict("os.environ", env, clear=True), \
+             patch("app.modules.monitoring.notifications.smtplib.SMTP", smtp):
+            sent, _ = send_alert_email(
+                {"state": "Firing", "type": "PROJECT_QUOTA_HIGH", "message": "CPU 85%"},
+                recipients=["owner@example.com"],
+            )
+        self.assertTrue(sent)
+        message = smtp.send_message.call_args.args[0]
+        self.assertEqual(message["To"], "owner@example.com")
+
+    def test_alert_email_uses_worker_when_redis_is_ready(self):
+        from app.modules.monitoring.notifications import dispatch_alert_email
+
+        env = {"SMTP_HOST": "smtp.example", "SMTP_FROM": "platform@example.com"}
+        alert = {"fingerprint": "quota-project-1", "type": "PROJECT_QUOTA_HIGH"}
+        with patch.dict("os.environ", env, clear=True), \
+             patch("app.redis_client.is_available", return_value=True), \
+             patch("app.worker.celery_app.control.ping", return_value=[{"worker": {"ok": "pong"}}]), \
+             patch("app.worker.celery_app.send_task") as queued, \
+             patch("app.modules.monitoring.notifications.send_alert_email") as direct:
+            success, _ = dispatch_alert_email(alert, ["owner@example.com"])
+
+        self.assertTrue(success)
+        self.assertEqual(queued.call_args.args[0], "platform.send_monitoring_alert_email")
+        self.assertEqual(queued.call_args.kwargs["args"][1], ["owner@example.com"])
+        direct.assert_not_called()
 
 
 if __name__ == "__main__":

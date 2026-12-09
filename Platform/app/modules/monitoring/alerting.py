@@ -5,7 +5,10 @@ from __future__ import annotations
 from datetime import datetime
 import hashlib
 from pathlib import Path
+import threading
 from typing import Any
+
+from flask import has_app_context
 
 from app.config import BASE_DIR
 from app.json_store import is_list_of_dicts, read_json, write_json
@@ -13,9 +16,10 @@ from app.json_store import is_list_of_dicts, read_json, write_json
 from .collector import application_metrics as kubectl_app_metrics
 from .collector import node_metrics as kubectl_node_metrics
 from .prometheus import get_prometheus_client
-from .notifications import send_alert_email
+from .notifications import dispatch_alert_email
 
 ALERTS_FILE = BASE_DIR / "app" / "data" / "alerts.json"
+_alert_state_lock = threading.RLock()
 
 # Configurable thresholds
 DEFAULT_THRESHOLDS = {
@@ -251,13 +255,50 @@ def collect_and_persist(
     applications: list[dict[str, Any]],
     nodes: list[dict[str, Any]] | None = None,
     app_metrics: list[dict[str, Any]] | None = None,
+    *,
+    project_id: int | None = None,
 ) -> list[dict[str, Any]]:
     """Persist and notify only Firing/Resolved transitions for stable fingerprints."""
+    from app.redis_client import get_redis
+
+    redis = get_redis()
+    if redis is not None:
+        lock = redis.lock("platform:monitoring:alert-state", timeout=30, blocking_timeout=5)
+        try:
+            acquired = lock.acquire(blocking=True)
+        except Exception:
+            # Another web/worker process may be updating the same alert state.
+            # The next polling cycle will retry rather than send a duplicate.
+            return load_alerts()
+        if not acquired:
+            return load_alerts()
+        try:
+                return _collect_and_persist_unlocked(applications, nodes, app_metrics, project_id)
+        finally:
+            lock.release()
+    with _alert_state_lock:
+        return _collect_and_persist_unlocked(applications, nodes, app_metrics, project_id)
+
+
+def _collect_and_persist_unlocked(
+    applications: list[dict[str, Any]],
+    nodes: list[dict[str, Any]] | None,
+    app_metrics: list[dict[str, Any]] | None,
+    project_id: int | None,
+) -> list[dict[str, Any]]:
     scoped_application_ids = {
         str(application.get("id"))
         for application in applications
         if application.get("id") is not None
     }
+    app_projects = {
+        str(application.get("id")): int(application["project_id"])
+        for application in applications
+        if application.get("id") is not None and application.get("project_id") is not None
+    }
+    scoped_project_ids = set(app_projects.values())
+    if project_id is not None:
+        scoped_project_ids.add(int(project_id))
     existing = load_alerts()
     latest: dict[str, dict[str, Any]] = {}
     for alert in existing:
@@ -266,6 +307,11 @@ def collect_and_persist(
             latest[fingerprint] = alert
 
     current = check_thresholds(applications, nodes=nodes, app_metrics=app_metrics)
+    current.extend(_project_quota_alerts(applications, scoped_project_ids))
+    for alert in current:
+        app_id = str(alert.get("application_id") or "")
+        if app_id in app_projects:
+            alert["project_id"] = app_projects[app_id]
     current_by_fingerprint = {alert["fingerprint"]: alert for alert in current}
     transitions: list[dict[str, Any]] = []
     for fingerprint, alert in current_by_fingerprint.items():
@@ -284,6 +330,13 @@ def collect_and_persist(
             # A project-scoped monitoring refresh cannot resolve another
             # project's alert merely because that application was not loaded.
             continue
+        previous_project_id = previous.get("project_id")
+        if previous_project_id is not None and int(previous_project_id) not in scoped_project_ids:
+            continue
+        if previous_project_id is None and not previous_application_id and not nodes:
+            # Project-scoped refreshes have no node metrics and cannot clear
+            # cluster-wide infrastructure alerts.
+            continue
         resolved = dict(previous)
         resolved.update({
             "time": _now(),
@@ -295,7 +348,9 @@ def collect_and_persist(
         transitions.append(resolved)
 
     for transition in transitions:
-        sent, status = send_alert_email(transition)
+        sent, status = dispatch_alert_email(
+            transition, recipients=_alert_recipients(transition)
+        )
         transition["notification"] = {
             "channel": "SMTP",
             "sent": sent,
@@ -307,6 +362,56 @@ def collect_and_persist(
     existing = existing[:200]
     save_alerts(existing)
     return existing
+
+
+def _project_quota_alerts(
+    applications: list[dict[str, Any]], project_ids: set[int]
+) -> list[dict[str, Any]]:
+    if not has_app_context() or not project_ids:
+        return []
+    from app.models import Project
+    from app.modules.quotas.service import build_quota_dashboard
+
+    alerts: list[dict[str, Any]] = []
+    for project in Project.query.filter(Project.id.in_(project_ids)).all():
+        if project.subscription is None:
+            continue
+        try:
+            dashboard = build_quota_dashboard(project, applications=applications)
+        except ValueError:
+            # A malformed application quota must not suppress Pod/node alerts.
+            continue
+        high = [resource for resource in dashboard["resources"] if resource["percentage"] >= 85]
+        if not high:
+            continue
+        summary = ", ".join(
+            f"{resource['label']} {resource['percentage']}%" for resource in high[:4]
+        )
+        alert = _alert(
+            "PROJECT_QUOTA_HIGH",
+            "CRITICAL" if any(resource["percentage"] >= 100 for resource in high) else "WARNING",
+            f"Dự án {project.name} gần hết hạn mức: {summary}.",
+            target=f"project:{project.id}",
+        )
+        alert["project_id"] = project.id
+        alerts.append(alert)
+    return alerts
+
+
+def _alert_recipients(alert: dict[str, Any]) -> list[str]:
+    """Send project alerts to the active owner and platform operations inbox."""
+    import os
+
+    recipients = [value.strip() for value in os.getenv("SMTP_TO", "").split(",") if value.strip()]
+    project_id = alert.get("project_id")
+    if project_id is not None and has_app_context():
+        from app.models import Project, User
+
+        project = Project.query.filter_by(id=int(project_id)).first()
+        owner = project.owner if project else None
+        if owner and owner.status == User.STATUS_ACTIVE and owner.email:
+            recipients.append(owner.email)
+    return list(dict.fromkeys(recipients))
 
 
 def acknowledge_alert(alert_id: int) -> bool:

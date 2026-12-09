@@ -70,9 +70,22 @@ scope và deployment record pin digest.
 
 Điền `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM`, `SMTP_TO` và tùy chọn
 `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_STARTTLS`/`SMTP_SSL` trong Kubernetes
-Secret. Chạy một alert `Firing`, sau đó `Resolved`; xác nhận đúng hai email và
-không có email lặp. Nếu không có credential, ghi blocker môi trường và dùng bằng
-chứng SMTP receiver cô lập Giai đoạn 3.
+Secret. `SMTP_TO` là hộp thư vận hành cho cảnh báo node và bản sao của cảnh báo
+ứng dụng/quota. Chủ dự án có tài khoản Active và email sẽ nhận cảnh báo của dự
+án mình. Cảnh báo quota được tạo khi tài nguyên đạt ít nhất 85% hạn mức.
+Chạy một alert `Firing`, sau đó `Resolved`; xác nhận hai email theo trạng thái,
+không gửi lặp khi metric không đổi và không gửi sang chủ dự án khác.
+Khi Redis/Celery sẵn sàng, email cảnh báo cũng đi qua worker; xem audit
+`MONITORING_ALERT_EMAIL_DELIVERY` để phân biệt đã xếp hàng với đã gửi thật.
+Nếu Redis hoạt động nhưng worker không phản hồi, Web thử gửi SMTP trực tiếp để
+tránh giữ email vô thời hạn trong hàng đợi.
+
+Vào **Admin → Người dùng**, vô hiệu hóa rồi kích hoạt lại một tài khoản thử.
+Người đó phải nhận email sau mỗi thay đổi; trạng thái tài khoản vẫn được lưu khi
+SMTP lỗi. Khi Redis/Celery sẵn sàng, email tài khoản đi qua worker; xác nhận
+worker chạy và xem audit `USER_STATUS_EMAIL_DELIVERY` để biết kết quả gửi.
+Nếu không có credential, ghi blocker môi trường và dùng bằng chứng SMTP receiver
+cô lập Giai đoạn 3.
 
 ## Database và queue production
 

@@ -74,6 +74,43 @@ celery_app.conf.update(
 )
 
 
+@celery_app.task(name="platform.send_account_status_email")
+def send_account_status_email_task(
+    email: str, username: str, action: str, changed_at: str
+) -> dict:
+    flask_app = get_worker_flask_app()
+    with flask_app.app_context():
+        from app.modules.auth.service import send_account_status_email
+        from app.modules.audit.service import record_audit
+
+        sent, message = send_account_status_email(email, username, action, changed_at)
+        record_audit(
+            "USER_STATUS_EMAIL_DELIVERY", username,
+            "SUCCESS" if sent else "FAILED", message,
+            user="system", metadata={"action": action},
+        )
+        return {"sent": sent, "message": message}
+
+
+@celery_app.task(name="platform.send_monitoring_alert_email")
+def send_monitoring_alert_email_task(alert: dict, recipients: list[str]) -> dict:
+    flask_app = get_worker_flask_app()
+    with flask_app.app_context():
+        from app.modules.audit.service import record_audit
+        from app.modules.monitoring.notifications import send_alert_email
+
+        sent, message = send_alert_email(alert, recipients=recipients)
+        record_audit(
+            "MONITORING_ALERT_EMAIL_DELIVERY", str(alert.get("fingerprint") or ""),
+            "SUCCESS" if sent else "FAILED", message,
+            user="system", metadata={
+                "project_id": alert.get("project_id"),
+                "alert_type": alert.get("type"),
+            },
+        )
+        return {"sent": sent, "message": message}
+
+
 @celery_app.task(
     name="platform.run_pipeline",
     bind=True,

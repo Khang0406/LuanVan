@@ -8,7 +8,9 @@ from app.models import (
 )
 from app.modules.audit.service import record_audit
 from app.modules.auth.routes import role_required
-from app.modules.auth.service import clear_login_failures, revoke_user_sessions, utcnow
+from app.modules.auth.service import (
+    clear_login_failures, dispatch_account_status_email, revoke_user_sessions, utcnow,
+)
 from app.security import generate_csrf_token
 
 admin_bp = Blueprint("admin", __name__, url_prefix="/admin")
@@ -91,7 +93,15 @@ def user_status(user_id):
         message,
         metadata={"user_id": user.id, "status": user.status},
     )
+    queued, mail_status = dispatch_account_status_email(user, action)
+    record_audit(
+        "USER_STATUS_EMAIL", user.username,
+        "SUCCESS" if queued else "FAILED", mail_status,
+        metadata={"user_id": user.id, "action": action},
+    )
     flash(message, "success")
+    if not queued:
+        flash(f"Email thông báo chưa gửi được: {mail_status}", "warning")
     return redirect(url_for("admin.user_list"))
 
 

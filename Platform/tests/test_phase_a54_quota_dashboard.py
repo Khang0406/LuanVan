@@ -251,6 +251,23 @@ class QuotaDashboardTests(unittest.TestCase):
             "cpu_millicores": 125, "memory_mib": 64.0,
         })
 
+    def test_quota_alert_is_visible_only_in_its_project(self):
+        self.save_application()
+        alerts = [
+            {"type": "PROJECT_QUOTA_HIGH", "project_id": self.project_id,
+             "state": "Firing", "severity": "WARNING", "fingerprint": "own"},
+            {"type": "PROJECT_QUOTA_HIGH", "project_id": self.project_id + 100,
+             "state": "Firing", "severity": "WARNING", "fingerprint": "other"},
+        ]
+        with patch("app.ui.routes.get_prometheus_app_metrics", return_value=[]), \
+             patch("app.ui.routes.application_metrics", return_value=[]), \
+             patch("app.ui.routes.collect_and_persist", return_value=alerts), \
+             patch("app.ui.routes.record_snapshot"):
+            response = self.client_for("owner").get("/monitoring/api/metrics")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([item["fingerprint"] for item in response.get_json()["alerts"]], ["own"])
+
     def test_pod_monitoring_shows_ready_reason_node_and_scoped_events(self):
         import json
 

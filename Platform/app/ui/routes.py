@@ -1383,7 +1383,9 @@ def _get_monitoring_data(user: Any | None = None) -> dict[str, Any]:
     # --- alerts ---
     all_alerts: list[dict[str, Any]] = []
     try:
-        all_alerts = collect_and_persist(apps, nodes=nodes, app_metrics=app_metrics_list)
+        all_alerts = collect_and_persist(
+            apps, nodes=nodes, app_metrics=app_metrics_list, project_id=project.id
+        )
         record_scale_events(app_metrics_list)
     except Exception:
         pass
@@ -1392,6 +1394,7 @@ def _get_monitoring_data(user: Any | None = None) -> dict[str, Any]:
     all_alerts = [
         alert for alert in all_alerts
         if alert.get("application_id") in application_ids
+        or alert.get("project_id") == project.id
         or (actor.is_admin and not alert.get("application_id"))
     ]
 

@@ -126,6 +126,121 @@ class ProjectRBACTests(unittest.TestCase):
         with client.session_transaction() as session:
             return session["_csrf_token"]
 
+    def test_application_alert_email_is_project_scoped_and_not_repeated(self):
+        from app.modules.applications.service import find_application
+        from app.modules.monitoring.alerting import collect_and_persist
+
+        saved = []
+
+        def save(alerts):
+            saved[:] = alerts
+
+        with self.app.app_context(), patch.dict(os.environ, {"SMTP_TO": "ops@example.com"}), \
+             patch("app.modules.monitoring.alerting.load_alerts", side_effect=lambda: list(saved)), \
+             patch("app.modules.monitoring.alerting.save_alerts", side_effect=save), \
+             patch("app.modules.monitoring.alerting._project_quota_alerts", return_value=[]), \
+             patch("app.modules.monitoring.alerting.dispatch_alert_email", return_value=(True, "sent")) as send:
+            application = find_application("alpha-app")
+            metric = {
+                "app_id": application["id"], "namespace": application["namespace"],
+                "total_pods": 1, "ready_pods": 0, "restarts": 0,
+                "pods": [], "hpas": [],
+            }
+            collect_and_persist([application], nodes=[], app_metrics=[metric])
+            collect_and_persist([application], nodes=[], app_metrics=[metric])
+
+        self.assertEqual(send.call_count, 1)
+        self.assertIn("rbac-owner@example.com", send.call_args.kwargs["recipients"])
+        self.assertIn("ops@example.com", send.call_args.kwargs["recipients"])
+        self.assertEqual(saved[0]["project_id"], self.project_id)
+
+    def test_quota_warning_is_addressed_to_project_owner(self):
+        from app.db import db
+        from app.models import Project
+        from app.modules.applications.service import find_application
+        from app.modules.monitoring.alerting import _alert_recipients, _project_quota_alerts
+        from app.modules.subscriptions.service import assign_initial_subscription
+
+        with self.app.app_context(), patch.dict(os.environ, {"SMTP_TO": "ops@example.com"}):
+            project = db.session.get(Project, self.project_id)
+            assign_initial_subscription(project, project.owner)
+            application = find_application("alpha-app")
+            application["services"][0].update({
+                "cpu_request": "100000m", "cpu_limit": "100000m",
+            })
+            alerts = _project_quota_alerts([application], {self.project_id})
+            self.assertEqual(len(alerts), 1)
+            self.assertEqual(alerts[0]["type"], "PROJECT_QUOTA_HIGH")
+            self.assertEqual(alerts[0]["project_id"], self.project_id)
+            self.assertIn("rbac-owner@example.com", _alert_recipients(alerts[0]))
+
+    def test_admin_account_status_email_goes_to_account_holder(self):
+        from app.models import User
+
+        self.app.config["MAIL_BACKEND"] = "locmem"
+        with self.app.app_context():
+            user = User.query.filter_by(username="rbac-developer").one()
+            user_id = user.id
+
+        admin = self.client_for("admin")
+        csrf = self.csrf(admin)
+        with patch("app.modules.auth.service.EmailMultiAlternatives") as message:
+            response = admin.post(f"/admin/users/{user_id}/status", data={
+                "csrf_token": csrf, "action": "disable",
+            })
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(message.call_args.kwargs["to"], ["rbac-developer@example.com"])
+        self.assertIn("vô hiệu hóa", message.call_args.args[0])
+        message.return_value.send.assert_called_once()
+        with self.app.app_context():
+            self.assertEqual(User.query.filter_by(id=user_id).one().status, User.STATUS_DISABLED)
+        with patch("app.modules.auth.service.EmailMultiAlternatives") as message:
+            response = admin.post(f"/admin/users/{user_id}/status", data={
+                "csrf_token": csrf, "action": "enable",
+            })
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(message.call_args.kwargs["to"], ["rbac-developer@example.com"])
+        self.assertIn("kích hoạt lại", message.call_args.args[0])
+        with self.app.app_context():
+            self.assertEqual(User.query.filter_by(id=user_id).one().status, User.STATUS_PENDING)
+
+    def test_account_status_email_uses_worker_when_redis_is_ready(self):
+        from app.models import User
+        from app.modules.auth.service import dispatch_account_status_email
+
+        with self.app.app_context():
+            user = User.query.filter_by(username="rbac-developer").one()
+            self.app.config.update(MAIL_BACKEND="smtp", MAIL_DEFAULT_SENDER="platform@example.com")
+            with patch("app.redis_client.is_available", return_value=True), \
+                 patch("app.worker.celery_app.control.ping", return_value=[{"worker": {"ok": "pong"}}]), \
+                 patch("app.worker.celery_app.send_task") as queued, \
+                 patch("app.modules.auth.service.send_account_status_email") as direct:
+                success, _ = dispatch_account_status_email(user, "disable")
+
+        self.assertTrue(success)
+        self.assertEqual(queued.call_args.args[0], "platform.send_account_status_email")
+        self.assertEqual(queued.call_args.kwargs["args"][:3], [
+            "rbac-developer@example.com", "rbac-developer", "disable",
+        ])
+        direct.assert_not_called()
+
+    def test_account_status_email_sends_directly_when_worker_is_offline(self):
+        from app.models import User
+        from app.modules.auth.service import dispatch_account_status_email
+
+        with self.app.app_context():
+            user = User.query.filter_by(username="rbac-developer").one()
+            self.app.config.update(MAIL_BACKEND="smtp", MAIL_DEFAULT_SENDER="platform@example.com")
+            with patch("app.redis_client.is_available", return_value=True), \
+                 patch("app.worker.celery_app.control.ping", return_value=[]), \
+                 patch("app.worker.celery_app.send_task") as queued, \
+                 patch("app.modules.auth.service.send_account_status_email", return_value=(True, "sent")) as direct:
+                success, _ = dispatch_account_status_email(user, "disable")
+
+        self.assertTrue(success)
+        queued.assert_not_called()
+        direct.assert_called_once()
+
     def test_service_configuration_edit_requires_permission_and_validates_input(self):
         from app.modules.applications.service import find_application, save_application
 

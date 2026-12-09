@@ -164,6 +164,56 @@ def send_verification_email(user: User, raw_token: str, verification_url: str) -
         return False, "Không gửi được email; thông tin kết nối đã được ẩn."
 
 
+def send_account_status_email(
+    email: str, username: str, action: str, changed_at: str
+) -> tuple[bool, str]:
+    """Notify the account holder after an admin status change is committed."""
+    if not email or action not in {"disable", "enable"}:
+        return False, "Không có email người nhận hoặc thao tác không hợp lệ."
+    if not current_app.config.get("MAIL_DEFAULT_SENDER") and current_app.config.get("MAIL_BACKEND") != "locmem":
+        return False, "SMTP chưa được cấu hình."
+    state = "vô hiệu hóa" if action == "disable" else "kích hoạt lại"
+    body = (
+        f"Xin chào {username},\n\n"
+        f"Tài khoản CICT Platform của bạn đã được {state} lúc {changed_at}.\n"
+        "Nếu cần hỗ trợ, hãy liên hệ quản trị viên nền tảng.\n"
+    )
+    message = EmailMultiAlternatives(
+        f"[CICT Platform] Tài khoản đã được {state}", body, to=[email]
+    )
+    try:
+        message.send()
+        return True, "Email thông báo trạng thái tài khoản đã được gửi."
+    except (BadHeaderError, OSError, smtplib.SMTPException):
+        current_app.logger.warning("Account status email delivery failed")
+        return False, "Không gửi được email; thông tin kết nối đã được ẩn."
+
+
+def dispatch_account_status_email(user: User, action: str) -> tuple[bool, str]:
+    """Use the existing worker when available; keep local SMTP tests usable."""
+    if not user.email:
+        return False, "Tài khoản chưa có email."
+    changed_at = user.status_changed_at.isoformat() if user.status_changed_at else ""
+    if current_app.config.get("MAIL_BACKEND") == "smtp":
+        if not current_app.config.get("MAIL_DEFAULT_SENDER"):
+            return False, "SMTP chưa được cấu hình."
+        from app.redis_client import is_available
+
+        if is_available():
+            try:
+                from app.worker import celery_app
+
+                if celery_app.control.ping(timeout=1):
+                    celery_app.send_task(
+                        "platform.send_account_status_email",
+                        args=[user.email, user.username, action, changed_at],
+                    )
+                    return True, "Đã xếp email thông báo vào hàng đợi."
+            except Exception:
+                current_app.logger.warning("Could not queue account status email")
+    return send_account_status_email(user.email, user.username, action, changed_at)
+
+
 def create_password_reset_token(user: User, request_ip: str = "") -> str:
     """Create a signed, one-time reset token while persisting only its hash."""
     if not user.email:
