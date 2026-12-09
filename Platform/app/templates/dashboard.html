@@ -4,7 +4,11 @@
   <div class="dashboard-hero-copy">
     <span class="dashboard-eyebrow">CICT PLATFORM</span>
     <h1>Chào {{ current_user.username }}</h1>
+    {% if current_user.is_admin %}
     <p>Theo dõi hạ tầng, ứng dụng và các hoạt động triển khai của bạn.</p>
+    {% else %}
+    <p>Theo dõi ứng dụng và hoạt động triển khai{% if active_project %} trong dự án {{ active_project.name }}{% else %} của dự án bạn tham gia{% endif %}.</p>
+    {% endif %}
   </div>
   <div class="dashboard-hero-actions">
     {% if current_user.is_admin %}
@@ -75,7 +79,7 @@
     <div>
       <p class="dashboard-stat-label">Tác vụ đang chạy</p>
       <p class="dashboard-stat-value">{{ stats.jobs_running }}</p>
-      <p class="dashboard-stat-caption">Pipeline và tác vụ hạ tầng</p>
+      <p class="dashboard-stat-caption">{{ 'Pipeline và tác vụ hạ tầng' if current_user.is_admin else 'Pipeline và tác vụ của dự án' }}</p>
     </div>
   </article>
 </section>
@@ -83,9 +87,9 @@
 <div class="dashboard-section-heading">
   <div>
     <span class="dashboard-eyebrow dashboard-eyebrow-muted">KHÔNG GIAN LÀM VIỆC</span>
-    <h2>Tổng quan hoạt động</h2>
+    <h2>{{ 'Tổng quan hoạt động' if current_user.is_admin else 'Tổng quan dự án' }}</h2>
   </div>
-  <span class="dashboard-section-note">Các bước vận hành chính</span>
+  <span class="dashboard-section-note">{{ 'Các bước vận hành chính' if current_user.is_admin else (active_project.name if active_project else 'Chưa chọn dự án') }}</span>
 </div>
 
 <div class="dashboard-content-grid">
@@ -93,10 +97,11 @@
     <div class="dashboard-panel-heading">
       <div>
         <h3>Quy trình triển khai</h3>
-        <p>Từ chuẩn bị hạ tầng đến theo dõi ứng dụng.</p>
+        <p>{{ 'Từ chuẩn bị hạ tầng đến theo dõi ứng dụng.' if current_user.is_admin else 'Từ dự án đến triển khai và giám sát ứng dụng.' }}</p>
       </div>
     </div>
     <ol class="dashboard-steps">
+      {% if current_user.is_admin %}
       <li>
         <span class="dashboard-step-number">01</span>
         <div>
@@ -125,6 +130,36 @@
           <p>Theo dõi tác vụ và trạng thái triển khai.</p>
         </div>
       </li>
+      {% else %}
+      <li>
+        <span class="dashboard-step-number">01</span>
+        <div>
+          <strong>Chọn dự án</strong>
+          <p>Xem dự án bạn sở hữu hoặc được mời tham gia.</p>
+        </div>
+      </li>
+      <li>
+        <span class="dashboard-step-number">02</span>
+        <div>
+          <strong>Quản lý ứng dụng</strong>
+          <p>Kiểm tra dịch vụ và cấu hình trong dự án.</p>
+        </div>
+      </li>
+      <li>
+        <span class="dashboard-step-number">03</span>
+        <div>
+          <strong>Triển khai ứng dụng</strong>
+          <p>Chạy pipeline khi bạn có quyền triển khai.</p>
+        </div>
+      </li>
+      <li>
+        <span class="dashboard-step-number">04</span>
+        <div>
+          <strong>Theo dõi kết quả</strong>
+          <p>Xem lịch sử pipeline và trạng thái ứng dụng.</p>
+        </div>
+      </li>
+      {% endif %}
     </ol>
   </section>
 
@@ -145,6 +180,13 @@
       <a class="dashboard-shortcut" href="{{ url_for('ui.clusters') }}">
         <span class="dashboard-shortcut-mark shortcut-mark-green" aria-hidden="true">K</span>
         <span><strong>Cụm Kubernetes</strong><small>Cụm và node</small></span>
+        <span class="dashboard-shortcut-arrow" aria-hidden="true">&rarr;</span>
+      </a>
+      {% endif %}
+      {% if not current_user.is_admin %}
+      <a class="dashboard-shortcut" href="{{ url_for('projects.project_list') }}">
+        <span class="dashboard-shortcut-mark shortcut-mark-blue" aria-hidden="true">D</span>
+        <span><strong>Dự án</strong><small>Dự án của bạn</small></span>
         <span class="dashboard-shortcut-arrow" aria-hidden="true">&rarr;</span>
       </a>
       {% endif %}

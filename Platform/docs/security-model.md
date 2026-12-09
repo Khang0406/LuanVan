@@ -16,18 +16,12 @@ Role được gắn trên `ProjectMembership`, vì vậy cùng một user có th
 service; kiểm tra backend vẫn bắt buộc dù UI đã ẩn action. Mọi application,
 deployment, pipeline, monitoring và audit đều được lọc theo project.
 
-## API token
+## Xác thực API
 
-- Token thuộc một user và một project; raw token chỉ hiển thị một lần.
-- Database chỉ lưu prefix và SHA-256 hash, token có expiry và có thể revoke.
-- Quyền hiệu lực là giao giữa scope token và RBAC hiện tại của user.
-- Disable user/membership, archive project hoặc hạ role có hiệu lực ngay.
-- Mỗi token có rate limit, last-used time/IP và audit create/use/revoke.
-- Token project A không thể dùng cho project B; token thiếu scope trả 403.
-
-`PLATFORM_API_TOKEN` là compatibility credential toàn cục cho client cũ và chỉ
-hoạt động khi `ALLOW_LEGACY_API_TOKEN=true`; production mặc định tắt. Nên chuyển
-automation sang project token rồi xóa biến này khỏi runtime.
+API nội bộ dùng phiên đăng nhập Web và cùng RBAC theo project. Yêu cầu thay đổi
+dữ liệu cần CSRF token. API token theo project và credential toàn cục cũ đã được
+gỡ bỏ; request mang header `Authorization` bị từ chối. Migration
+`0013_remove_project_api_tokens` xóa bảng token cũ.
 
 ## CSRF và webhook
 

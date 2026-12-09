@@ -40,7 +40,7 @@ Content-Type: application/json
 }
 ```
 
-API chấp nhận session có CSRF hoặc Bearer token có scope `service:scale`. Kết
+API chấp nhận phiên đăng nhập có CSRF và quyền `service:scale`. Kết
 quả thành công trả application, service, replica mới và trạng thái scale down.
 Các lỗi quota trả `QUOTA_EXCEEDED`; lỗi gọi Kubernetes trả
 `KUBERNETES_SCALE_FAILED`.

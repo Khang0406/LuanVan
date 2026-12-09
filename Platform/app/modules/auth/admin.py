@@ -3,7 +3,7 @@ from flask_login import current_user, login_required
 
 from app.db import db
 from app.models import (
-    ApiToken, EmailVerificationToken, PasswordResetToken, Project,
+    EmailVerificationToken, PasswordResetToken, Project,
     SubscriptionUpgradeRequest, User,
 )
 from app.modules.audit.service import record_audit
@@ -58,18 +58,13 @@ def user_status(user_id):
         user.status = User.STATUS_DISABLED
         user.status_changed_at = now
         revoke_user_sessions(user)
-        # A suspended account must not recover a previously issued credential
-        # after reactivation.
-        ApiToken.query.filter_by(user_id=user.id, revoked_at=None).update(
-            {ApiToken.revoked_at: now}, synchronize_session=False
-        )
         PasswordResetToken.query.filter_by(user_id=user.id, used_at=None).update(
             {PasswordResetToken.used_at: now}, synchronize_session=False
         )
         EmailVerificationToken.query.filter_by(user_id=user.id, used_at=None).update(
             {EmailVerificationToken.used_at: now}, synchronize_session=False
         )
-        message = f"Đã vô hiệu hóa tài khoản {user.username} và thu hồi các phiên, token hiện có."
+        message = f"Đã vô hiệu hóa tài khoản {user.username} và thu hồi các phiên, mã khôi phục hiện có."
         audit_action = "USER_DISABLE"
     elif action == "enable" and user.status == User.STATUS_DISABLED:
         now = utcnow()

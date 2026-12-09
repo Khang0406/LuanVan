@@ -1,5 +1,7 @@
 # Hardening sau Identity, Project, RBAC và API token
 
+> Tài liệu lịch sử. API token đã được gỡ; xem [mô hình bảo mật hiện tại](security-model.md).
+
 Ngày thực hiện: 2026-09-23
 
 ## Mục tiêu

@@ -1,22 +1,13 @@
 """REST Control Plane API — ``/api/v1/*``.
 
 Reuses the existing service layer so the API stays a thin, authenticated facade
-over the same code paths the web UI uses. Authentication:
-
-- Project-scoped API tokens stored as hashes, constrained by RBAC scope.
-- Legacy ``PLATFORM_API_TOKEN`` is available only when explicitly enabled
-  (disabled by default in production) and should be retired after migration.
-- Otherwise the Flask-Login session (used by the browser UI).
-
-Bearer-authenticated mutations are exempt from CSRF. Session-authenticated API
+over the same code paths the web UI uses. Requests use the Flask-Login session;
 mutations require ``X-CSRF-Token`` like Web forms.
 """
 
 from __future__ import annotations
 
 import json
-import os
-import secrets
 import time
 from datetime import datetime, timezone
 
@@ -51,112 +42,16 @@ def _error(code: str, message: str, status: int, details=None):
     }), status
 
 
-def _token_principal() -> bool:
-    """Return True only for the legacy environment bearer token."""
-    if not current_app.config.get("ALLOW_LEGACY_API_TOKEN", True):
-        return False
-    header = request.headers.get("Authorization", "")
-    if not header.startswith("Bearer "):
-        return False
-    expected = os.getenv("PLATFORM_API_TOKEN", "")
-    if not expected:
-        return False
-    supplied = header[len("Bearer "):].strip()
-    return secrets.compare_digest(supplied, expected)
-
-
-class _ApiPrincipal:
-    """Synthetic admin principal used for bearer-token (machine) requests."""
-
-    role = "Admin"
-    is_authenticated = True
-    is_admin = True
-    id = None
-    username = "api-token"
-
-
-class _InvalidApiPrincipal:
-    is_authenticated = False
-    is_admin = False
-
-
-def _request_ip() -> str:
-    # ProxyFix normalizes this only when TRUST_PROXY_COUNT is configured.
-    return request.remote_addr or ""
-
-
 @api_bp.before_request
-def authenticate_bearer_token():
-    """Resolve a bearer credential once and attach its constrained principal."""
-    header = request.headers.get("Authorization", "")
-    if not header:
-        return None
-    if not header.startswith("Bearer "):
-        g.api_auth_failed = True
-        return None
-    if _token_principal():
-        principal = _ApiPrincipal()
-        g.api_principal = principal
-        from app.modules.audit.service import record_audit
-
-        record_audit(
-            "API_TOKEN_LEGACY_USE",
-            "PLATFORM_API_TOKEN",
-            "SUCCESS",
-            "Legacy platform API token được sử dụng.",
-            user=principal,
-            metadata={"endpoint": request.endpoint},
-        )
-        return None
-
-    raw_token = header[len("Bearer "):].strip()
-    from app.modules.api_tokens.service import (
-        ApiTokenRateLimitExceeded,
-        authenticate_api_token,
-    )
-
-    try:
-        principal = authenticate_api_token(raw_token, _request_ip())
-    except ApiTokenRateLimitExceeded as exc:
-        response, status = _error(
-            "RATE_LIMIT_EXCEEDED",
-            str(exc),
-            429,
-            {"retry_after_seconds": exc.retry_after},
-        )
-        response.headers["Retry-After"] = str(exc.retry_after)
-        return response, status
-    if principal is None:
-        g.api_auth_failed = True
-        return None
-    g.api_principal = principal
-    from app.modules.audit.service import record_audit
-
-    record_audit(
-        "API_TOKEN_USE",
-        str(principal.token_id),
-        "SUCCESS",
-        f"API token {principal.token_name} được sử dụng.",
-        user=principal,
-        metadata={
-            "project_id": principal.token_project_id,
-            "token_id": principal.token_id,
-            "endpoint": request.endpoint,
-        },
-    )
-    return None
+def reject_authorization_header():
+    """Reject retired API credentials, including when a browser has a session."""
+    if request.headers.get("Authorization"):
+        return _error("UNAUTHORIZED", "API token không còn được hỗ trợ.", 401)
 
 
 def _principal():
-    """Return the effective principal for scope checks.
-
-    Bearer-token requests carry no Flask-Login session, so ``current_user`` is
-    anonymous; substituting an admin principal lets token clients pass the
-    ownership/role checks that the web UI relies on.
-    """
-    if getattr(g, "api_auth_failed", False):
-        return _InvalidApiPrincipal()
-    return getattr(g, "api_principal", current_user)
+    """Return the signed-in browser user for scope checks."""
+    return current_user
 
 
 def _is_authenticated() -> bool:
@@ -173,7 +68,7 @@ def _is_admin() -> bool:
 
 def _require_auth():
     if not _is_authenticated():
-        abort(401, description="Yêu cầu đăng nhập hoặc API token hợp lệ.")
+        abort(401, description="Yêu cầu đăng nhập hợp lệ.")
 
 
 def _require_admin():

@@ -1,5 +1,7 @@
 # Phase A.4.3 — API token theo project
 
+> Tài liệu lịch sử. Tính năng này đã được gỡ bỏ theo yêu cầu đơn giản hóa giao diện và luồng sử dụng. API hiện chỉ dùng phiên đăng nhập Web; migration `0013_remove_project_api_tokens` xóa bảng token.
+
 Ngày hoàn thiện local: 2026-09-21
 
 ## 1. Mục tiêu

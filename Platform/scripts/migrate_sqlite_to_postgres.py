@@ -70,6 +70,12 @@ def _infer_source_revision(source_engine) -> str:
         {column["name"] for column in inspector.get_columns("projects")}
         if "projects" in tables else set()
     )
+    if "application_routes" in tables:
+        return (
+            "0012_application_routes"
+            if "api_tokens" in tables
+            else "0013_remove_project_api_tokens"
+        )
     if {
         "infrastructure_servers", "infrastructure_clusters"
     }.issubset(tables):

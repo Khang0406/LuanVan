@@ -89,7 +89,7 @@ kubectl kustomize k8s/platform | kubectl create --dry-run=client --validate=fals
 - [Phase A.4.1 — Project và thành viên](docs/phase-a41-project-membership.md)
 - [Phase A.4.2 — RBAC theo project](docs/phase-a42-project-rbac.md)
 - [Đơn giản hóa Owner và role thành viên](docs/project-role-simplification.md)
-- [Phase A.4.3 — API token theo project](docs/phase-a43-project-api-tokens.md)
+- [Phase A.4.3 — API token theo project (tài liệu lịch sử; tính năng đã gỡ)](docs/phase-a43-project-api-tokens.md)
 - [Hardening sau A.4](docs/phase-a4-hardening-review.md)
 - [Phase A.5.1 — Subscription Plan](docs/phase-a51-subscription-plans.md)
 - [PostgreSQL Infrastructure Inventory và K3s GCP](docs/postgresql-infrastructure-inventory.md)

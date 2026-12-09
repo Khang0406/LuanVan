@@ -11,7 +11,6 @@
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <input type="hidden" name="project_id" value="{{ project.id }}">
     <button class="btn btn-outline-primary" type="submit">Chọn dự án này</button>
-    {% if not current_user.is_admin %}<a class="btn btn-outline-dark" href="{{ url_for('projects.project_tokens', project_id=project.id) }}">API token</a>{% endif %}
     <a class="btn btn-outline-success" href="{{ url_for('projects.project_subscription', project_id=project.id) }}">Gói & quota</a>
   </form>
 </div>

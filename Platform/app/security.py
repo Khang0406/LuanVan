@@ -33,13 +33,8 @@ def validate_csrf() -> None:
         return
     if request.endpoint in CSRF_EXEMPT_ENDPOINTS:
         return
-    # Bearer credentials aren't ambient browser credentials, so they are not
-    # vulnerable to CSRF. API requests falling back to a Flask session must
-    # still prove intent with the same CSRF token as Web forms.
-    if request.blueprint == "api":
-        authorization = request.headers.get("Authorization", "")
-        if authorization.startswith("Bearer ") and authorization[7:].strip():
-            return
+    if request.blueprint == "api" and request.headers.get("Authorization"):
+        abort(401, description="API token không còn được hỗ trợ.")
 
     expected = session.get("_csrf_token", "")
     supplied = request.form.get("csrf_token", "") or request.headers.get("X-CSRF-Token", "")
