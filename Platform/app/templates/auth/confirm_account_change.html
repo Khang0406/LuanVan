@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}Xác nhận thay đổi tài khoản | CICT Platform{% endblock %}
+{% block content %}
+<div class="container" style="max-width: 560px">
+  <section class="card"><div class="card-body p-4">
+    <h1 class="h4">Xác nhận thay đổi tài khoản</h1>
+    <p>Bạn đang xác nhận thay đổi <strong>{{ kind_label }}</strong>. Sau khi xác nhận, hệ thống sẽ đăng xuất các phiên hiện tại.</p>
+    <form method="post" action="{{ url_for('auth.confirm_account_change_route', token=token) }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button class="btn btn-primary" type="submit">Xác nhận thay đổi</button>
+      <a class="btn btn-outline-secondary" href="{{ url_for('auth.account_settings') }}">Hủy</a>
+    </form>
+  </div></section>
+</div>
+{% endblock %}

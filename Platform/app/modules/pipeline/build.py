@@ -260,6 +260,32 @@ def _read_package_json(work_dir: Path) -> dict[str, Any]:
         return {}
 
 
+def _is_static_astro_project(work_dir: Path) -> bool:
+    """Use a static web server for Astro builds with the default dist output."""
+    package = _read_package_json(work_dir)
+    dependencies = {
+        **(package.get("dependencies") if isinstance(package.get("dependencies"), dict) else {}),
+        **(package.get("devDependencies") if isinstance(package.get("devDependencies"), dict) else {}),
+    }
+    if "astro" not in dependencies:
+        return False
+    for name in ("astro.config.mjs", "astro.config.js", "astro.config.ts"):
+        config = work_dir / name
+        if not config.is_file():
+            continue
+        try:
+            if config.stat().st_size > 512_000:
+                return False
+            content = config.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            return False
+        if re.search(r"\boutput\s*:\s*['\"](?:server|hybrid)['\"]", content):
+            return False
+        if re.search(r"\boutDir\s*:", content):
+            return False
+    return True
+
+
 def _version_tuple(value: str) -> tuple[int, int, int] | None:
     """Extract the first semantic-looking Node version from a version/range."""
     match = re.search(r"(?<!\d)(\d{1,3})(?:\.(\d{1,3}))?(?:\.(\d{1,3}))?", value)
@@ -810,7 +836,23 @@ EXPOSE 80
         runtime = detect_node_runtime(work_dir)
         node_image = runtime["image"]
         port = _suggested_port(service.get("container_port"), 3000)
-        content = f"""FROM {node_image} AS dependencies
+        if _is_static_astro_project(work_dir):
+            # Astro's default start script may run a dev server on localhost:4321.
+            # Serve the production build on the configured service/probe port.
+            content = f"""FROM {node_image} AS builder
+WORKDIR /app
+COPY package*.json ./
+RUN if [ -f package-lock.json ]; then npm ci; else npm install; fi
+COPY . .
+RUN npm run build
+
+FROM nginx:1.27-alpine AS runner
+RUN printf 'server {{ listen {port}; server_name _; root /usr/share/nginx/html; index index.html; location / {{ try_files $uri $uri/ =404; }} }}\\n' > /etc/nginx/conf.d/default.conf
+COPY --from=builder /app/dist/ /usr/share/nginx/html/
+EXPOSE {port}
+"""
+        else:
+            content = f"""FROM {node_image} AS dependencies
 WORKDIR /app
 COPY package*.json ./
 RUN if [ -f package-lock.json ]; then npm ci; else npm install; fi
@@ -1465,6 +1507,12 @@ def build_from_github(
 
         configured_dockerfile = (work_dir / dockerfile_value).resolve()
         dockerfile = configured_dockerfile if configured_dockerfile.is_file() else None
+        # The public RealWorld docs repository has a Dockerfile that runs
+        # ``astro dev`` on localhost:4321 while the selected service targets
+        # port 3000. For static Astro sites, use the production static-server
+        # Dockerfile so the generated image matches the configured probe port.
+        if _is_static_astro_project(build_context):
+            dockerfile = None
         if dockerfile is None and dockerfile_value == "Dockerfile":
             dockerfile = find_dockerfile(work_dir)
         if not dockerfile:

@@ -152,6 +152,9 @@ def finish_pipeline_deployment(
             f"Deployment v{deployment['version']} is Ready and is now current.", "Done",
         )
     else:
+        # kubectl apply only means manifests were accepted. A failed rollout
+        # must not leave the application visible as Running.
+        application["status"] = "Failed"
         add_activity(
             application, "DEPLOYMENT",
             f"Deployment v{deployment['version']} verify failed: {verify_message}", "Failed",

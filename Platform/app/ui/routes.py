@@ -16,6 +16,7 @@ from app.modules.applications.service import (
     save_application,
     summarize_runtime,
 )
+from app.modules.applications.deployed_catalog import deployed_catalog
 from app.modules.applications.configuration import editable_env, update_service_configuration
 from app.modules.clusters.service import (
     build_cluster_inventory,
@@ -467,6 +468,37 @@ def applications():
         for app in apps
     ]
     return render_template("applications/list.html", applications=apps, project=project)
+
+
+@ui_bp.get("/applications/catalog")
+@login_required
+def application_catalog():
+    projects = [
+        project for project in list_accessible_projects(current_user)
+        if has_permission(current_user, APPLICATION_READ, project.id)
+    ]
+    selected_id = request.args.get("project_id", "").strip()
+    if selected_id:
+        try:
+            selected_project = next(
+                project for project in projects if project.id == int(selected_id)
+            )
+        except (ValueError, StopIteration):
+            abort(404)
+        displayed_projects = [selected_project]
+    else:
+        displayed_projects = projects
+    groups = deployed_catalog(
+        displayed_projects, load_accessible_applications(current_user)
+    )
+    entries = [
+        {"project": group["project"], **application}
+        for group in groups for application in group["applications"]
+    ]
+    return render_template(
+        "applications/catalog.html", entries=entries, projects=projects,
+        selected_project_id=selected_id,
+    )
 
 
 @ui_bp.route("/applications/new", methods=["GET", "POST"])

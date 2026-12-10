@@ -7,13 +7,14 @@
 </div>
 
 <div class="card shadow-sm">
-  <div class="card-body p-0">
+  <div class="card-body p-0 table-responsive">
     <table class="table table-hover mb-0">
       <thead>
         <tr>
           <th>ID</th>
           <th>Tên đăng nhập</th>
           <th>Email</th>
+          <th>Dự án quản lý</th>
           <th>Vai trò</th>
           <th>Trạng thái</th>
           <th>Ngày tạo</th>
@@ -24,8 +25,9 @@
         {% for user in users %}
         <tr>
           <td>{{ user.id }}</td>
-          <td>{{ user.username }}</td>
+          <td><a href="{{ url_for('admin.user_projects', user_id=user.id) }}" class="fw-semibold text-decoration-none">{{ user.username }}</a></td>
           <td>{{ user.email or '-' }}</td>
+          <td>{{ project_counts.get(user.id, 0) }}</td>
           <td>
             <span class="badge {% if user.is_admin %}bg-primary{% else %}bg-secondary{% endif %}">
               {{ user.role }}

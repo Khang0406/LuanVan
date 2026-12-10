@@ -1,0 +1,40 @@
+{% extends 'base.html' %}
+{% block title %}Danh sách ứng dụng - CICT Platform{% endblock %}
+{% block content %}
+<div class="page-header mb-4">
+  <h1>Danh sách ứng dụng</h1>
+  <p class="text-muted mb-0">Ứng dụng đã triển khai trong các dự án bạn có quyền xem.</p>
+</div>
+
+<form method="get" action="{{ url_for('ui.application_catalog') }}" class="d-flex flex-wrap align-items-end gap-2 mb-3">
+  <div>
+    <label class="form-label" for="deployed-project-filter">Dự án</label>
+    <select class="form-select" id="deployed-project-filter" name="project_id" onchange="this.form.submit()">
+      <option value="">Tất cả dự án</option>
+      {% for project in projects %}
+      <option value="{{ project.id }}" {{ 'selected' if selected_project_id == project.id|string else '' }}>{{ project.name }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <noscript><button class="btn btn-primary" type="submit">Lọc</button></noscript>
+</form>
+
+<div class="card shadow-sm">
+  <div class="card-body p-0 table-responsive">
+    <table class="table table-hover align-middle mb-0">
+      <thead><tr><th>Dự án</th><th>Ứng dụng</th><th>URL</th></tr></thead>
+      <tbody>
+        {% for entry in entries %}
+        <tr>
+          <td>{{ entry.project.name }}</td>
+          <td>{{ entry.name }}</td>
+          <td>{% if entry.url %}<a href="{{ entry.url }}" target="_blank" rel="noopener noreferrer">{{ entry.url }}</a>{% else %}<span class="text-muted">Chưa có URL</span>{% endif %}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="3" class="text-center text-muted py-4">Chưa có ứng dụng đã triển khai trong phạm vi đã chọn.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

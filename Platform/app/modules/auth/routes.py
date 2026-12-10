@@ -10,6 +10,10 @@ from app.db import db
 from app.extensions import limiter
 from app.models import User
 from app.modules.audit.service import record_audit
+from app.modules.auth.account_changes import (
+    AccountChangeError, CHANGE_LABELS, confirm_account_change,
+    inspect_account_change, request_account_change, send_account_change_email,
+)
 from app.modules.auth.service import (
     PasswordResetRateLimited,
     VerificationRateLimited,
@@ -21,11 +25,11 @@ from app.modules.auth.service import (
     normalize_email,
     register_login_failure,
     reset_password_with_token,
-    revoke_user_sessions,
     send_password_reset_email,
     send_verification_email,
     temporary_lock_remaining,
     valid_email,
+    utcnow,
     verify_token,
 )
 
@@ -278,37 +282,89 @@ def reset_password():
 @auth_bp.route("/change-password", methods=["GET", "POST"])
 @login_required
 def change_password():
+    return redirect(url_for("auth.account_settings", _anchor="password"))
+
+
+@auth_bp.route("/account", methods=["GET", "POST"])
+@login_required
+@limiter.limit("10/hour", methods=["POST"])
+def account_settings():
     if request.method == "POST":
-        current_pw = request.form.get("current_password", "")
-        new_pw = request.form.get("new_password", "")
-        confirm_pw = request.form.get("confirm_password", "")
-
-        if not current_user.check_password(current_pw):
-            flash("Mật khẩu hiện tại không đúng.", "danger")
-        elif len(new_pw) < 8:
-            flash("Mật khẩu mới phải có ít nhất 8 ký tự.", "danger")
-        elif new_pw != confirm_pw:
+        kind = request.form.get("kind", "")
+        value = request.form.get("new_value", "")
+        if kind == "password" and value != request.form.get("confirm_value", ""):
             flash("Mật khẩu xác nhận không khớp.", "danger")
-        else:
-            user = current_user._get_current_object()
-            username = user.username
-            current_user.set_password(new_pw)
-            revoke_user_sessions(user)
-            clear_login_failures(user, commit=False)
-            db.session.commit()
-            record_audit(
-                "AUTH_CHANGE_PASSWORD",
-                username,
-                "SUCCESS",
-                "User đổi mật khẩu; toàn bộ phiên cũ đã bị thu hồi.",
-                user=user,
+            return redirect(url_for("auth.account_settings", _anchor="password"))
+        try:
+            pending, raw_token = request_account_change(
+                current_user._get_current_object(), kind, value,
+                request.form.get("current_password", ""), _request_ip(),
             )
-            logout_user()
-            session.clear()
-            flash("Đổi mật khẩu thành công. Hãy đăng nhập lại.", "success")
-            return redirect(url_for("auth.login"))
+        except AccountChangeError as exc:
+            db.session.rollback()
+            flash(str(exc), "danger")
+            return redirect(url_for("auth.account_settings"))
 
-    return render_template("auth/change_password.html")
+        path = url_for("auth.confirm_account_change_route", token=raw_token)
+        public_url = str(current_app.config.get("PLATFORM_PUBLIC_URL", "")).rstrip("/")
+        confirmation_url = f"{public_url}{path}" if public_url else url_for(
+            "auth.confirm_account_change_route", token=raw_token, _external=True
+        )
+        sent = send_account_change_email(pending, confirmation_url)
+        if not sent:
+            pending.used_at = utcnow()
+            db.session.commit()
+        record_audit(
+            "AUTH_ACCOUNT_CHANGE_REQUEST", current_user.username,
+            "SUCCESS" if sent else "FAILED",
+            f"Yêu cầu đổi {CHANGE_LABELS[kind]} {'đã gửi email xác nhận' if sent else 'không gửi được email xác nhận'}.",
+            user=current_user._get_current_object(),
+        )
+        flash(
+            "Đã gửi liên kết xác nhận đến email hiện tại. Thông tin chưa được thay đổi."
+            if sent else "Không gửi được email xác nhận. Vui lòng kiểm tra cấu hình SMTP và thử lại sau.",
+            "success" if sent else "danger",
+        )
+        return redirect(url_for("auth.account_settings"))
+    ttl_minutes = max(1, int(current_app.config.get("ACCOUNT_CHANGE_TOKEN_TTL_SECONDS", 1800)) // 60)
+    return render_template("auth/account.html", ttl_minutes=ttl_minutes)
+
+
+@auth_bp.route("/account/confirm/<token>", methods=["GET", "POST"])
+@login_required
+def confirm_account_change_route(token: str):
+    pending, outcome = inspect_account_change(token, current_user.id)
+    if outcome != "valid" or pending is None:
+        flash("Liên kết xác nhận không hợp lệ, đã dùng hoặc đã hết hạn.", "danger")
+        return redirect(url_for("auth.account_settings"))
+    kind = "email" if pending.new_email else "username" if pending.new_username else "password"
+    if request.method == "GET":
+        response = current_app.make_response(render_template(
+            "auth/confirm_account_change.html", kind_label=CHANGE_LABELS[kind], token=token,
+        ))
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        return response
+    user, result, verification_token = confirm_account_change(token, current_user.id)
+    if result not in CHANGE_LABELS or user is None:
+        flash("Không thể áp dụng thay đổi. Liên kết có thể đã hết hạn hoặc thông tin mới đã được sử dụng.", "danger")
+        return redirect(url_for("auth.account_settings"))
+    record_audit(
+        "AUTH_ACCOUNT_CHANGE_CONFIRMED", user.username, "SUCCESS",
+        f"Đã xác nhận đổi {CHANGE_LABELS[result]} qua email hiện tại.", user=user,
+    )
+    if verification_token:
+        sent, _ = send_verification_email(user, verification_token, _verification_url(verification_token))
+        message = (
+            "Đã xác nhận qua email cũ. Hãy xác minh email mới rồi đăng nhập lại."
+            if sent else "Đã đổi email nhưng chưa gửi được thư xác minh mới. Hãy dùng chức năng gửi lại email xác minh."
+        )
+    else:
+        message = "Đã cập nhật tài khoản. Hãy đăng nhập lại."
+    logout_user()
+    session.clear()
+    flash(message, "success" if result != "email" or sent else "warning")
+    return redirect(url_for("auth.login"))
 
 
 @auth_bp.route("/register", methods=["GET", "POST"])

@@ -26,7 +26,13 @@
         <summary class="nav-link{{ ' active' if request.path.startswith('/projects') or request.path.startswith('/applications') else '' }}">Dự án</summary>
         <div class="sidebar-subnav">
           <a class="nav-link{{ ' active' if request.path.startswith('/projects') else '' }}" href="{{ url_for('projects.project_list') }}">Danh sách dự án</a>
-          <a class="nav-link{{ ' active' if request.path.startswith('/applications') else '' }}" href="{{ url_for('ui.applications') }}">Ứng dụng</a>
+          <details class="sidebar-group" {{ 'open' if request.path.startswith('/applications') else '' }}>
+            <summary class="nav-link{{ ' active' if request.path.startswith('/applications') else '' }}">Ứng dụng</summary>
+            <div class="sidebar-subnav">
+              <a class="nav-link{{ ' active' if request.endpoint == 'ui.applications' else '' }}" href="{{ url_for('ui.applications') }}">Quản lý ứng dụng</a>
+              <a class="nav-link{{ ' active' if request.endpoint == 'ui.application_catalog' else '' }}" href="{{ url_for('ui.application_catalog') }}">Danh sách ứng dụng</a>
+            </div>
+          </details>
         </div>
       </details>
       {% if has_project_permission('monitoring:read') %}<a class="nav-link{{ ' active' if request.path.startswith('/monitoring') else '' }}" href="{{ url_for('ui.monitoring') }}">Giám sát</a>{% endif %}
@@ -63,13 +69,23 @@
             </select>
           </form>
           {% endif %}
-          {{ current_user.username }}
-          <span class="badge bg-secondary ms-1">{{ active_project_role or current_user.role }}</span>
-          <a href="{{ url_for('auth.change_password') }}" class="btn btn-sm btn-outline-secondary ms-1">Đổi MK</a>
-          <form method="post" action="{{ url_for('auth.logout') }}" class="d-inline">
-            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-            <button type="submit" class="btn btn-sm btn-outline-danger ms-1">Đăng xuất</button>
-          </form>
+          <div class="dropdown">
+            <button class="btn btn-outline-secondary btn-sm d-flex align-items-center gap-2 dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Tài khoản {{ current_user.username }}">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>
+              <span>{{ current_user.username }}</span>
+            </button>
+            <ul class="dropdown-menu dropdown-menu-end shadow-sm">
+              <li><span class="dropdown-item-text text-muted small">{{ active_project_role or current_user.role }}</span></li>
+              <li><hr class="dropdown-divider"></li>
+              <li><a class="dropdown-item" href="{{ url_for('auth.account_settings') }}">Quản lý tài khoản</a></li>
+              <li>
+                <form method="post" action="{{ url_for('auth.logout') }}">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <button type="submit" class="dropdown-item">Đăng xuất</button>
+                </form>
+              </li>
+            </ul>
+          </div>
         {% else %}
           <a href="{{ url_for('auth.login') }}" class="btn btn-sm btn-outline-primary">Đăng nhập</a>
         {% endif %}

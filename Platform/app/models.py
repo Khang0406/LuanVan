@@ -93,6 +93,12 @@ class User(db.Model, UserMixin):
         cascade="all, delete-orphan",
         passive_deletes=True,
     )
+    account_change_requests = db.relationship(
+        "AccountChangeRequest",
+        back_populates="user",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
     project_memberships = db.relationship(
         "ProjectMembership",
         foreign_keys="ProjectMembership.user_id",
@@ -191,6 +197,24 @@ class PasswordResetToken(db.Model):
     @property
     def is_used(self) -> bool:
         return self.used_at is not None
+
+
+class AccountChangeRequest(db.Model):
+    __tablename__ = "account_change_requests"
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    token_hash = db.Column(db.String(64), unique=True, nullable=False, index=True)
+    old_email = db.Column(db.String(254), nullable=False)
+    new_username = db.Column(db.String(64), nullable=True)
+    new_email = db.Column(db.String(254), nullable=True)
+    new_password_hash = db.Column(db.String(256), nullable=True)
+    expires_at = db.Column(db.DateTime(timezone=True), nullable=False)
+    used_at = db.Column(db.DateTime(timezone=True), nullable=True)
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc), index=True)
+    request_ip = db.Column(db.String(45), nullable=False, default="")
+
+    user = db.relationship("User", back_populates="account_change_requests")
 
 
 class Project(db.Model):

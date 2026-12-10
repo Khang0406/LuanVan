@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}Quản lý tài khoản | CICT Platform{% endblock %}
+{% block content %}
+<div class="container" style="max-width: 920px">
+  <div class="mb-4">
+    <h1 class="h3">Quản lý tài khoản</h1>
+    <p class="text-muted mb-0">Mọi thay đổi chỉ có hiệu lực sau khi bạn xác nhận qua email hiện tại. Liên kết xác nhận có hiệu lực {{ ttl_minutes }} phút và chỉ dùng một lần.</p>
+    {% if not current_user.email or not current_user.email_verified_at %}
+    <div class="alert alert-warning mt-3">Tài khoản cần có email đã xác minh trước khi thay đổi thông tin. Nếu đây là tài khoản được tạo sẵn, hãy liên hệ quản trị viên để cập nhật email.</div>
+    {% endif %}
+  </div>
+  <div class="row g-3">
+    <div class="col-md-6">
+      <section class="card h-100"><div class="card-body">
+        <h2 class="h5">Tên đăng nhập</h2>
+        <p class="text-muted small">Hiện tại: <strong>{{ current_user.username }}</strong></p>
+        <form method="post" action="{{ url_for('auth.account_settings') }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="kind" value="username">
+          <label class="form-label" for="account-username">Tên mới</label>
+          <input class="form-control mb-3" id="account-username" name="new_value" minlength="3" maxlength="64" required autocomplete="username">
+          <label class="form-label" for="username-current-password">Mật khẩu hiện tại</label>
+          <input class="form-control mb-3" id="username-current-password" name="current_password" type="password" required autocomplete="current-password">
+          <button class="btn btn-primary" type="submit">Gửi yêu cầu đổi tên</button>
+        </form>
+      </div></section>
+    </div>
+    <div class="col-md-6">
+      <section class="card h-100"><div class="card-body">
+        <h2 class="h5">Địa chỉ email</h2>
+        <p class="text-muted small">Hiện tại: <strong>{{ current_user.email or 'Chưa có email' }}</strong></p>
+        <form method="post" action="{{ url_for('auth.account_settings') }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="kind" value="email">
+          <label class="form-label" for="account-email">Email mới</label>
+          <input class="form-control mb-3" id="account-email" name="new_value" type="email" maxlength="254" required autocomplete="email">
+          <label class="form-label" for="email-current-password">Mật khẩu hiện tại</label>
+          <input class="form-control mb-3" id="email-current-password" name="current_password" type="password" required autocomplete="current-password">
+          <button class="btn btn-primary" type="submit">Gửi yêu cầu đổi email</button>
+        </form>
+        <p class="text-muted small mt-3 mb-0">Sau khi xác nhận bằng email cũ, bạn cần xác minh email mới để đăng nhập lại.</p>
+      </div></section>
+    </div>
+    <div class="col-md-6" id="password">
+      <section class="card h-100"><div class="card-body">
+        <h2 class="h5">Mật khẩu</h2>
+        <form method="post" action="{{ url_for('auth.account_settings') }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="kind" value="password">
+          <label class="form-label" for="password-current-password">Mật khẩu hiện tại</label>
+          <input class="form-control mb-3" id="password-current-password" name="current_password" type="password" required autocomplete="current-password">
+          <label class="form-label" for="new-password">Mật khẩu mới</label>
+          <input class="form-control mb-3" id="new-password" name="new_value" type="password" minlength="8" required autocomplete="new-password">
+          <label class="form-label" for="confirm-password">Nhập lại mật khẩu mới</label>
+          <input class="form-control mb-3" id="confirm-password" name="confirm_value" type="password" minlength="8" required autocomplete="new-password">
+          <button class="btn btn-primary" type="submit">Gửi yêu cầu đổi mật khẩu</button>
+        </form>
+      </div></section>
+    </div>
+  </div>
+</div>
+{% endblock %}

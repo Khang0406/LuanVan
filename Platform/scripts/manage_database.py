@@ -56,6 +56,11 @@ EXPECTED_COLUMNS = {
     "password_reset_tokens": {
         "id", "user_id", "token_hash", "expires_at", "used_at", "created_at", "request_ip"
     },
+    "account_change_requests": {
+        "id", "user_id", "token_hash", "old_email", "new_username",
+        "new_email", "new_password_hash", "expires_at", "used_at",
+        "created_at", "request_ip",
+    },
     "security_roles": {"id", "name", "description"},
     "security_user_roles": {"user_id", "role_id"},
     "projects": {

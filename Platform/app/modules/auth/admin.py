@@ -1,7 +1,10 @@
 from flask import Blueprint, abort, flash, jsonify, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
+from sqlalchemy import func
 
 from app.db import db
+from app.modules.applications.deployed_catalog import deployed_catalog
+from app.modules.applications.service import load_accessible_applications
 from app.models import (
     EmailVerificationToken, PasswordResetToken, Project,
     SubscriptionUpgradeRequest, User,
@@ -40,7 +43,29 @@ def _sync_project_quota_after_plan_change(project):
 @role_required("Admin")
 def user_list():
     users = User.query.order_by(User.created_at.desc()).all()
-    return render_template("admin/users.html", users=users)
+    project_counts = dict(
+        db.session.query(Project.owner_user_id, func.count(Project.id))
+        .filter(Project.status == Project.STATUS_ACTIVE)
+        .group_by(Project.owner_user_id)
+        .all()
+    )
+    return render_template("admin/users.html", users=users, project_counts=project_counts)
+
+
+@admin_bp.get("/users/<int:user_id>/projects")
+@login_required
+@role_required("Admin")
+def user_projects(user_id: int):
+    user = db.session.get(User, user_id)
+    if user is None:
+        abort(404)
+    projects = (
+        Project.query.filter_by(owner_user_id=user.id, status=Project.STATUS_ACTIVE)
+        .order_by(Project.name, Project.id)
+        .all()
+    )
+    groups = deployed_catalog(projects, load_accessible_applications(current_user))
+    return render_template("admin/user_projects.html", user=user, groups=groups)
 
 
 @admin_bp.post("/users/<int:user_id>/status")
