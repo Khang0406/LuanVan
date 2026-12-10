@@ -577,6 +577,17 @@ def _parse_database_from_form(
 def create_application(
     form: dict[str, Any], user: Any, project_id: int | None = None
 ) -> dict[str, Any]:
+    if project_id is None:
+        return _create_application(form, user, project_id)
+    from app.modules.projects.service import project_lifecycle_lock
+
+    with project_lifecycle_lock():
+        return _create_application(form, user, project_id)
+
+
+def _create_application(
+    form: dict[str, Any], user: Any, project_id: int | None
+) -> dict[str, Any]:
     name = form.get("name", "").strip()
     application_id = slugify(name)
     requested_namespace = form.get("namespace", "").strip()

@@ -17,7 +17,12 @@ from app.modules.applications.service import (
     summarize_runtime,
 )
 from app.modules.applications.configuration import editable_env, update_service_configuration
-from app.modules.clusters.service import build_cluster_inventory, install_kubernetes, load_clusters
+from app.modules.clusters.service import (
+    build_cluster_inventory,
+    install_kubernetes,
+    load_clusters,
+    uninstall_kubernetes,
+)
 from app.modules.deployments.kubectl import (
     delete_application_workloads,
     deploy_application,
@@ -354,10 +359,21 @@ def clusters():
     return render_template("clusters/list.html", servers=load_servers(), steps=INSTALL_STEPS)
 
 
-def _cluster_install_context(result_message: str = "", result_output: str = "") -> dict:
+def _cluster_install_context(result_message: str = "", result_output: str = "", selected_nodes=(), cluster_id=None) -> dict:
+    servers = load_servers()
+    clusters_by_id = {cluster["id"]: cluster for cluster in load_clusters()}
+    join_targets = []
+    for cluster in clusters_by_id.values():
+        masters = [node for node in cluster["nodes"] if node["role"] == "Master"]
+        if cluster["status"] == "active" and len(masters) == 1:
+            join_targets.append((cluster["id"], cluster["name"], masters[0]["name"]))
     return {
-        "servers": load_servers(),
-        "steps": INSTALL_STEPS,
+        "servers": [server for server in servers if not server.get("cluster_id")],
+        "installed_servers": [server for server in servers if server.get("cluster_id")],
+        "clusters_by_id": clusters_by_id,
+        "join_targets": join_targets,
+        "selected_cluster_id": join_targets[0][0] if cluster_id is None and len(join_targets) == 1 else cluster_id,
+        "selected_roles": {node["server_id"]: node["role"] for node in selected_nodes},
         "result_message": result_message,
         "result_output": result_output,
     }
@@ -374,36 +390,49 @@ def cluster_install():
 @login_required
 @role_required("Admin")
 def cluster_dry_run():
+    cluster_id = request.form.get("cluster_id", "").strip()
     selected_nodes = [
         {"server_id": server_id, "role": request.form.get(f"role_{server_id}", "Worker")}
         for server_id in request.form.getlist("server_ids")
     ]
-    success, message, output = build_cluster_inventory(selected_nodes)
+    success, message, output = build_cluster_inventory(selected_nodes, cluster_id=cluster_id)
     record_completed_job("Ansible", "Sinh inventory K3s", "cluster inventory", success, output or message, command="generate cluster.ini")
     record_audit("CLUSTER_DRY_RUN", "cluster inventory", _result_label(success), message, metadata={"nodes": selected_nodes})
     flash(message, "success" if success else "danger")
-    return render_template("clusters/install.html", **_cluster_install_context(message, output))
+    return render_template("clusters/install.html", **_cluster_install_context(message, output, selected_nodes, cluster_id))
 
 
 @ui_bp.post("/clusters/install")
 @login_required
 @role_required("Admin")
 def cluster_install_submit():
+    cluster_id = request.form.get("cluster_id", "").strip()
     selected_nodes = [
         {"server_id": server_id, "role": request.form.get(f"role_{server_id}", "Worker")}
         for server_id in request.form.getlist("server_ids")
     ]
     sudo_password = request.form.get("sudo_password", "")
-    success, message, output = install_kubernetes(selected_nodes, sudo_password)
-    steps = [
-        {"name": "INVENTORY", "status": "Done", "message": "Sinh inventory cluster", "started_at": "", "finished_at": ""},
-        {"name": "ANSIBLE", "status": "Done" if success else "Failed", "message": message, "started_at": "", "finished_at": ""},
-        {"name": "KUBECONFIG", "status": "Done" if success else "Skipped", "message": "Sync kubeconfig sau khi cài thành công", "started_at": "", "finished_at": ""},
-    ]
-    record_completed_job("K3s", "Cài K3s", "cluster", success, output or message, command="ansible-playbook install_k3s_cluster.yml", steps=steps)
-    record_audit("CLUSTER_INSTALL", "cluster", _result_label(success), message, metadata={"nodes": selected_nodes})
+    success, message, output = install_kubernetes(selected_nodes, sudo_password, cluster_id=cluster_id)
+    title = "Thêm Worker vào cụm" if cluster_id else "Cài Kubernetes/K3s bằng Ansible"
+    record_completed_job("K3s", title, cluster_id or "cluster", success, output or message, command="ansible-playbook install_k3s_cluster.yml")
+    record_audit("CLUSTER_JOIN_WORKERS" if cluster_id else "CLUSTER_INSTALL", cluster_id or "cluster", _result_label(success), message, metadata={"nodes": selected_nodes})
     flash(message, "success" if success else "danger")
-    return render_template("clusters/install.html", **_cluster_install_context(message, output))
+    return render_template("clusters/install.html", **_cluster_install_context(message, output, selected_nodes, cluster_id))
+
+
+@ui_bp.post("/clusters/servers/<server_id>/uninstall")
+@login_required
+@role_required("Admin")
+def cluster_uninstall(server_id):
+    if request.form.get("confirm_uninstall") != "yes":
+        flash("Cần xác nhận trước khi gỡ Kubernetes.", "danger")
+        return redirect(url_for("ui.cluster_install"))
+
+    success, message = uninstall_kubernetes(server_id)
+    record_completed_job("K3s", "Gỡ Kubernetes/K3s", server_id, success, message, command="K3s uninstall")
+    record_audit("CLUSTER_UNINSTALL", server_id, _result_label(success), message)
+    flash(message, "success" if success else "danger")
+    return redirect(url_for("ui.cluster_install"))
 
 
 @ui_bp.route("/clusters/detail")

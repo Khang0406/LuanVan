@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import re
+from contextlib import nullcontext
 from datetime import datetime, timezone
+from threading import RLock
 from typing import Any
 
 from flask import has_request_context, session
@@ -21,6 +23,22 @@ from app.modules.authorization.service import (
 
 
 DEFAULT_PROJECT_SLUG = "default-project"
+_sqlite_project_lifecycle_lock = RLock()
+
+
+def project_lifecycle_lock():
+    if db.engine.dialect.name == "sqlite":
+        return _sqlite_project_lifecycle_lock
+    return nullcontext()
+
+
+def lock_active_project(project_id: int) -> Project | None:
+    return (
+        Project.query.filter_by(id=project_id, status=Project.STATUS_ACTIVE)
+        .populate_existing()
+        .with_for_update(key_share=True)
+        .first()
+    )
 
 
 def slugify_project(value: str) -> str:
@@ -121,6 +139,31 @@ def can_manage_project(user: Any, project: Project) -> bool:
         and not getattr(user, "platform_admin", False)
         and is_project_owner(user, project.id)
     )
+
+
+def can_delete_project(user: User, project: Project) -> bool:
+    return bool(
+        project.status == Project.STATUS_ACTIVE
+        and project.slug != DEFAULT_PROJECT_SLUG
+        and project.owner_user_id == user.id
+        and is_project_owner(user, project.id)
+    )
+
+
+def archive_project(project_id: int, actor: User) -> Project:
+    from app.delivery_store import list_applications
+
+    with project_lifecycle_lock():
+        project = lock_active_project(project_id)
+        if project is None or not can_delete_project(actor, project):
+            db.session.rollback()
+            raise ValueError("Bạn không thể xóa dự án này.")
+        if any(str(app.get("project_id")) == str(project.id) for app in list_applications()):
+            db.session.rollback()
+            raise ValueError("Dự án còn ứng dụng. Hãy xóa các ứng dụng trước khi xóa dự án.")
+        project.status = Project.STATUS_ARCHIVED
+        db.session.commit()
+        return project
 
 
 def get_accessible_project(user: Any, project_id: int) -> Project | None:

@@ -13,6 +13,12 @@
     <button class="btn btn-outline-primary" type="submit">Chọn dự án này</button>
     <a class="btn btn-outline-success" href="{{ url_for('projects.project_subscription', project_id=project.id) }}">Gói & quota</a>
   </form>
+  {% if can_delete %}
+  <form method="post" action="{{ url_for('projects.project_delete', project_id=project.id) }}" onsubmit="return confirm('Xóa dự án khỏi danh sách đang hoạt động?');">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button class="btn btn-outline-danger" type="submit">Xóa dự án</button>
+  </form>
+  {% endif %}
 </div>
 
 {% if can_manage_members or can_transfer_owner %}

@@ -31,7 +31,7 @@
       retries: 3
       delay: 20
       until: required_packages_result is succeeded
-      when: ansible_os_family == "Debian"
+      when: ansible_facts["os_family"] == "Debian"
 
     - name: Disable swap for current session
       ansible.builtin.command: swapoff -a
@@ -66,10 +66,12 @@
 
 - name: Install K3s master
   hosts: masters
+  tags: [new_cluster]
   become: true
   gather_facts: true
   tasks:
     - name: Install K3s server on master
+      no_log: true
       ansible.builtin.shell: |
         curl -sfL https://get.k3s.io | \
         INSTALL_K3S_VERSION="{{ k3s_version }}" \
@@ -105,7 +107,14 @@
   become: true
   gather_facts: true
   tasks:
+    - name: Verify that the worker can reach the K3s server
+      ansible.builtin.wait_for:
+        host: "{{ k3s_server_url | urlsplit('hostname') }}"
+        port: 6443
+        timeout: 12
+
     - name: Install K3s agent on worker
+      no_log: true
       ansible.builtin.shell: |
         curl -sfL https://get.k3s.io | \
         INSTALL_K3S_VERSION="{{ k3s_version }}" \
@@ -121,13 +130,24 @@
   become: true
   gather_facts: false
   tasks:
-    - name: Wait for worker nodes to join
-      ansible.builtin.command: k3s kubectl get nodes -o wide
+    - name: Wait until every selected node is Ready
+      ansible.builtin.command:
+        argv:
+          - k3s
+          - kubectl
+          - get
+          - nodes
+          - -o
+          - 'jsonpath={range .items[*]}{.status.addresses[?(@.type=="InternalIP")].address}{" "}{.status.conditions[?(@.type=="Ready")].status}{"\n"}{end}'
       register: cluster_nodes
       changed_when: false
       retries: 12
       delay: 10
-      until: cluster_nodes.rc == 0
+      until: >-
+        cluster_nodes.rc == 0 and
+        (groups['k3s_cluster'] | map('extract', hostvars, 'k3s_node_ip')
+        | map('regex_replace', '$', ' True')
+        | difference(cluster_nodes.stdout_lines) | length == 0)
 
     - name: Print final cluster nodes
       ansible.builtin.debug:
@@ -169,3 +189,4 @@
 # ============================================================
 - name: Deploy Prometheus + Grafana monitoring stack
   import_playbook: install_monitoring_stack.yml
+  tags: [new_cluster]

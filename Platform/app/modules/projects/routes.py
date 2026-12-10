@@ -1,4 +1,4 @@
-from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
+from flask import Blueprint, abort, flash, redirect, render_template, request, session, url_for
 from flask_login import current_user, login_required
 
 from app.db import db
@@ -14,6 +14,8 @@ from app.modules.authorization.service import (
 )
 from app.modules.projects.service import (
     add_project_member,
+    archive_project,
+    can_delete_project,
     can_manage_project,
     create_project,
     get_accessible_project,
@@ -46,7 +48,10 @@ def project_list():
             if project_id in project_ids:
                 creators[project_id] = entry.get("user") or "Không rõ"
     return render_template(
-        "projects/list.html", projects=projects, project_creators=creators
+        "projects/list.html", projects=projects, project_creators=creators,
+        deletable_project_ids={
+            project.id for project in projects if can_delete_project(current_user, project)
+        },
     )
 
 
@@ -134,6 +139,7 @@ def project_detail(project_id: int):
     return render_template(
         "projects/detail.html",
         project=project,
+        can_delete=can_delete_project(current_user, project),
         can_manage_members=has_permission(current_user, MEMBER_MANAGE, project.id),
         can_transfer_owner=can_manage_project(current_user, project),
         roles=role_options(),
@@ -145,6 +151,29 @@ def project_detail(project_id: int):
             and membership.user.active
         ],
     )
+
+
+@projects_bp.post("/<int:project_id>/delete")
+@login_required
+def project_delete(project_id: int):
+    project = get_accessible_project(current_user, project_id)
+    if not project:
+        abort(404)
+    if not can_delete_project(current_user, project):
+        abort(403)
+    try:
+        project = archive_project(project_id, current_user)
+    except ValueError as exc:
+        flash(str(exc), "danger")
+        return redirect(url_for("projects.project_detail", project_id=project_id))
+    if session.get("active_project_id") == project_id:
+        session.pop("active_project_id", None)
+    record_audit(
+        "PROJECT_DELETE", project.slug, "SUCCESS", f"Đã xóa dự án {project.name}.",
+        metadata={"project_id": project.id},
+    )
+    flash(f"Đã xóa dự án {project.name}.", "success")
+    return redirect(url_for("projects.project_list"))
 
 
 @projects_bp.route("/<int:project_id>/subscription", methods=["GET", "POST"])
