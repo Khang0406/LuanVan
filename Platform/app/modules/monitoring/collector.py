@@ -257,7 +257,13 @@ def application_metrics(applications: list[dict[str, Any]]) -> list[dict[str, An
     ns_pods: dict[str, list[dict[str, Any]]] = {}
     for item in pods_data.get("items", []):
         ns = item.get("metadata", {}).get("namespace", "")
-        ns_pods.setdefault(ns, []).append(_parse_pod_status(item))
+        parsed = _parse_pod_status(item)
+        parsed["application_id"] = (
+            item.get("metadata", {}).get("labels", {}).get(
+                "app.kubernetes.io/part-of", ""
+            )
+        )
+        ns_pods.setdefault(ns, []).append(parsed)
 
     pod_usage: dict[str, dict[str, dict[str, float]]] = {}
     ok_top, raw_top = _run_kubectl_capture(
@@ -277,7 +283,15 @@ def application_metrics(applications: list[dict[str, Any]]) -> list[dict[str, An
     result: list[dict[str, Any]] = []
     for app in applications:
         namespace = app.get("namespace", "")
-        pods = ns_pods.get(namespace, [])
+        app_id = str(app.get("id", ""))
+        pods = [
+            pod for pod in ns_pods.get(namespace, [])
+            if pod.get("application_id") == app_id
+            or (
+                not pod.get("application_id")
+                and str(pod.get("name", "")).startswith(f"{app_id}-")
+            )
+        ]
         for pod in pods:
             pod.update(pod_usage.get(namespace, {}).get(pod["name"], {}))
         total = len(pods)
@@ -286,6 +300,7 @@ def application_metrics(applications: list[dict[str, Any]]) -> list[dict[str, An
         result.append(
             {
                 "app_id": app["id"],
+                "app_name": app.get("name") or app["id"],
                 "namespace": namespace,
                 "total_pods": total,
                 "ready_pods": ready,

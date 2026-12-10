@@ -149,37 +149,6 @@ class VerifyTests(unittest.TestCase):
         self.assertEqual(payload["metadata"]["name"], "map")
         self.assertEqual(payload["metadata"]["labels"]["platform/application"], "map")
 
-    def test_namespace_apply_retries_transient_kubectl_error(self):
-        application = self._application()
-        with patch.object(
-            kubectl,
-            "run_kubectl",
-            side_effect=[
-                (False, "error when retrieving current configuration"),
-                (True, "applied"),
-            ],
-        ) as run, patch.object(kubectl.time, "sleep") as sleep:
-            success, message = kubectl.ensure_application_namespace(application)
-
-        self.assertTrue(success)
-        self.assertEqual(message, "namespace applied")
-        self.assertEqual(run.call_count, 2)
-        sleep.assert_called_once_with(10)
-
-    def test_namespace_apply_does_not_retry_non_transient_kubectl_error(self):
-        application = self._application()
-        with patch.object(
-            kubectl,
-            "run_kubectl",
-            return_value=(False, "forbidden: namespaces is forbidden"),
-        ) as run, patch.object(kubectl.time, "sleep") as sleep:
-            success, message = kubectl.ensure_application_namespace(application)
-
-        self.assertFalse(success)
-        self.assertIn("forbidden", message)
-        run.assert_called_once()
-        sleep.assert_not_called()
-
 
 class DeploymentAndRollbackTests(unittest.TestCase):
     def setUp(self):

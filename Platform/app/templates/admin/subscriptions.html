@@ -1,25 +1,57 @@
 {% extends 'base.html' %}
-{% block title %}Subscription Management - CICT Platform{% endblock %}
+{% block title %}Quản lý gói sử dụng - CICT Platform{% endblock %}
 {% block content %}
-<div class="page-header mb-4"><h1>Subscription Management</h1><p class="text-muted">Duyệt yêu cầu và cấp hạn mức cho từng project.</p></div>
+<div class="page-header mb-4"><h1>Quản lý gói sử dụng</h1><p class="text-muted">Duyệt yêu cầu và cấp hạn mức cho từng dự án.</p></div>
 
-<div class="card soft-card mb-4"><div class="card-body p-0"><div class="p-4 pb-2"><h5>Yêu cầu thay đổi gói</h5></div><div class="table-responsive"><table class="table mb-0"><thead><tr><th>Project</th><th>Người gửi</th><th>Gói</th><th>Lý do</th><th>Trạng thái</th><th style="min-width:300px">Xử lý</th></tr></thead><tbody>
-{% for item in requests %}<tr><td>{{ item.project.name }}</td><td>{{ item.requested_by.username if item.requested_by else '-' }}</td><td>{{ item.requested_plan.name }}</td><td>{{ item.reason }}</td><td><span class="badge bg-{{ 'warning text-dark' if item.status == 'Pending' else 'success' if item.status == 'Approved' else 'secondary' }}">{{ item.status }}</span></td><td>{% if item.status == 'Pending' %}<form method="post" action="{{ url_for('admin.subscription_request_review', request_id=item.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input class="form-control form-control-sm mb-1" name="admin_note" placeholder="Ghi chú / lý do từ chối"><button class="btn btn-sm btn-success" name="decision" value="approve">Duyệt</button> <button class="btn btn-sm btn-outline-danger" name="decision" value="reject">Từ chối</button></form>{% else %}{{ item.admin_note or '-' }}{% endif %}</td></tr>
+<div class="card soft-card mb-4"><div class="card-body p-0"><div class="p-4 pb-2"><h5>Yêu cầu thay đổi gói</h5></div><div class="table-responsive"><table class="table mb-0"><thead><tr><th>Dự án</th><th>Người gửi</th><th>Gói</th><th>Lý do</th><th>Trạng thái</th><th style="min-width:300px">Xử lý</th></tr></thead><tbody>
+{% for item in requests %}<tr><td>{{ item.project.name }}</td><td>{{ item.requested_by.username if item.requested_by else '-' }}</td><td>{{ item.requested_plan.name }}</td><td>{{ item.reason }}</td><td><span class="badge bg-{{ 'warning text-dark' if item.status == 'Pending' else 'success' if item.status == 'Approved' else 'secondary' if item.status == 'Cancelled' else 'danger' }}">{{ {'Pending': 'Đang chờ', 'Approved': 'Đã duyệt', 'Rejected': 'Đã từ chối', 'Cancelled': 'Đã rút'}.get(item.status, item.status) }}</span></td><td>{% if item.status == 'Pending' %}<form class="subscription-admin-form" method="post" action="{{ url_for('admin.subscription_request_review', request_id=item.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input class="form-control form-control-sm mb-1" name="admin_note" placeholder="Ghi chú / lý do từ chối">{% if item.requested_plan.key in ['basic', 'pro'] %}<button class="btn btn-sm btn-success" name="decision" value="approve">Duyệt</button> {% endif %}<button class="btn btn-sm btn-outline-danger" name="decision" value="reject">Từ chối</button></form>{% else %}{{ item.admin_note or '-' }}{% endif %}</td></tr>
 {% else %}<tr><td colspan="6" class="text-center text-muted py-3">Chưa có yêu cầu.</td></tr>{% endfor %}
 </tbody></table></div></div></div>
 
-<div class="card soft-card mb-4"><div class="card-body p-0"><div class="p-4 pb-2"><h5>Tổng quan quota theo project</h5><p class="small text-muted mb-0">Ưu tiên project đã hết/sắp hết quota hoặc có trạng thái Kubernetes bất thường.</p></div><div class="table-responsive"><table class="table align-middle mb-0"><thead><tr><th>Project</th><th>Gói</th><th>Cao nhất</th><th>Cảnh báo</th><th>Kubernetes</th><th></th></tr></thead><tbody>
+<div class="card soft-card mb-4"><div class="card-body p-0"><div class="p-4 pb-2"><h5>Tổng quan quota theo dự án</h5><p class="small text-muted mb-0">Ưu tiên dự án đã hết/sắp hết quota hoặc có trạng thái Kubernetes bất thường.</p></div><div class="table-responsive"><table class="table align-middle mb-0"><thead><tr><th>Dự án</th><th>Gói</th><th>Cao nhất</th><th>Cảnh báo</th><th>Kubernetes</th><th></th></tr></thead><tbody>
 {% for item in project_dashboards %}{% set project = item.project %}{% set summary = item.dashboard.summary %}<tr data-project-quota-status="{{ 'exhausted' if summary.exhausted_count else 'critical' if summary.critical_count else 'warning' if summary.warning_count else 'normal' }}">
   <td><strong>{{ project.name }}</strong><div class="small text-muted"><code>{{ project.kubernetes_namespace or 'Chưa cấp namespace' }}</code></div></td>
   <td>{{ project.subscription.plan.name if project.subscription else 'Chưa có gói' }}</td>
   <td>{% if summary.highest_resource %}<strong>{{ summary.highest_resource.percentage }}%</strong><div class="small text-muted">{{ summary.highest_resource.label }}</div>{% else %}0%{% endif %}</td>
   <td>{% if summary.exhausted_count %}<span class="badge bg-danger">{{ summary.exhausted_count }} hết quota</span>{% endif %} {% if summary.critical_count %}<span class="badge bg-danger">{{ summary.critical_count }} sắp hết</span>{% endif %} {% if summary.warning_count %}<span class="badge bg-warning text-dark">{{ summary.warning_count }} cần chú ý</span>{% endif %}{% if not summary.warning_count and not summary.critical_count and not summary.exhausted_count %}<span class="badge bg-success">Bình thường</span>{% endif %}</td>
-  <td><span class="badge bg-{{ 'success' if project.quota_sync_status == 'Synced' else 'warning text-dark' if project.quota_sync_status in ['Pending', 'Drifted'] else 'danger' }}">{{ project.quota_sync_status }}</span></td>
+  <td><span class="badge bg-{{ 'success' if project.quota_sync_status == 'Synced' else 'warning text-dark' if project.quota_sync_status in ['Pending', 'Drifted'] else 'danger' }}">{{ {'Synced': 'Đã đồng bộ', 'Pending': 'Đang chờ', 'Drifted': 'Bị thay đổi ngoài hệ thống', 'Error': 'Lỗi đồng bộ', 'Failed': 'Thất bại'}.get(project.quota_sync_status, project.quota_sync_status) }}</span></td>
   <td><a class="btn btn-sm btn-outline-primary" href="{{ url_for('projects.project_subscription', project_id=project.id) }}">Xem chi tiết</a></td>
-</tr>{% else %}<tr><td colspan="6" class="text-center text-muted py-3">Chưa có project.</td></tr>{% endfor %}
+</tr>{% else %}<tr><td colspan="6" class="text-center text-muted py-3">Chưa có dự án.</td></tr>{% endfor %}
 </tbody></table></div></div></div>
 
-<div class="card soft-card"><div class="card-body p-4"><h5>Cấp gói trực tiếp</h5><p class="small text-muted">Gán trực tiếp sẽ hủy các yêu cầu Pending của project.</p><form method="post" action="{{ url_for('admin.subscription_assign') }}">
-<input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><div class="row g-3"><div class="col-md-6"><label class="form-label">Project</label><select class="form-select" name="project_id" required>{% for project in projects %}<option value="{{ project.id }}">{{ project.name }} — {{ project.subscription.plan.name if project.subscription else 'Chưa có gói' }}</option>{% endfor %}</select></div><div class="col-md-6"><label class="form-label">Gói</label><select class="form-select" name="plan" required>{% for plan in plans %}<option value="{{ plan.key }}">{{ plan.name }}</option>{% endfor %}</select></div></div>
-<details class="mt-3"><summary>Hạn mức khi cấp Custom</summary><div class="row g-2 mt-1">{% for key, label in limit_fields.items() %}<div class="col-md-4"><label class="form-label small">{{ label }}</label><input class="form-control" type="number" min="0" name="{{ key }}" value="0"></div>{% endfor %}</div></details><button class="btn btn-primary mt-3" type="submit" {{ 'disabled' if not projects else '' }}>Cập nhật gói</button></form></div></div>
+<div class="card soft-card"><div class="card-body p-4"><h5>Cấp gói trực tiếp</h5><p class="small text-muted">Gán trực tiếp sẽ hủy các yêu cầu đang chờ của dự án.</p><form class="subscription-admin-form" method="post" action="{{ url_for('admin.subscription_assign') }}">
+<input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><div class="row g-3"><div class="col-md-6"><label class="form-label">Dự án</label><select class="form-select" name="project_id" required>{% for project in projects %}<option value="{{ project.id }}">{{ project.name }} — {{ project.subscription.plan.name if project.subscription else 'Chưa có gói' }}</option>{% endfor %}</select></div><div class="col-md-6"><label class="form-label">Gói</label><select class="form-select" name="plan" required>{% for plan in plans %}<option value="{{ plan.key }}">{{ plan.name }}</option>{% endfor %}</select></div></div>
+<button class="btn btn-primary mt-3" type="submit" {{ 'disabled' if not projects else '' }}>Cập nhật gói</button></form></div></div>
+<script>
+document.querySelectorAll('.subscription-admin-form').forEach(function (form) {
+  form.addEventListener('submit', async function (event) {
+    if (form.dataset.csrfReady === 'true') {
+      form.dataset.csrfReady = 'false';
+      return;
+    }
+    event.preventDefault();
+    var submitter = event.submitter;
+    if (submitter) submitter.disabled = true;
+    try {
+      var response = await fetch({{ url_for('admin.subscription_csrf_token')|tojson }}, {
+        credentials: 'same-origin', cache: 'no-store',
+        headers: {'Accept': 'application/json'}
+      });
+      if (!response.ok || !response.headers.get('Content-Type', '').includes('application/json')) {
+        throw new Error('Phiên đăng nhập đã thay đổi. Hãy tải lại trang và đăng nhập nếu cần.');
+      }
+      var data = await response.json();
+      if (!data.csrf_token) throw new Error('Không lấy được mã bảo vệ mới. Hãy tải lại trang.');
+      form.elements['csrf_token'].value = data.csrf_token;
+      form.dataset.csrfReady = 'true';
+      if (submitter) submitter.disabled = false;
+      form.requestSubmit(submitter || undefined);
+    } catch (error) {
+      form.dataset.csrfReady = 'false';
+      if (submitter) submitter.disabled = false;
+      alert(error.message);
+    }
+  });
+});
+</script>
 {% endblock %}

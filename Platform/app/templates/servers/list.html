@@ -2,7 +2,7 @@
 {% block content %}
 <header class="server-page-header">
   <div class="server-page-intro">
-    <span class="server-eyebrow">INFRASTRUCTURE</span>
+    <span class="server-eyebrow">HẠ TẦNG</span>
     <h1>Máy chủ</h1>
     <p>Quản lý máy chủ và kiểm tra kết nối SSH, Ansible trước khi triển khai Kubernetes.</p>
     <span class="server-total"><strong>{{ servers|length }}</strong> máy chủ trong inventory</span>
@@ -13,21 +13,11 @@
   </div>
 </header>
 
-{% with messages = get_flashed_messages(with_categories=true) %}
-  {% if messages %}
-    <div class="server-flash-messages mb-3">
-      {% for category, message in messages %}
-        <div class="alert alert-{{ category }} mb-2" role="status">{{ message }}</div>
-      {% endfor %}
-    </div>
-  {% endif %}
-{% endwith %}
-
 {% if servers %}
 <section class="server-bulk-card mb-4" aria-labelledby="server-bulk-title">
   <div class="server-bulk-heading">
     <div>
-      <span class="server-eyebrow server-eyebrow-muted">QUICK ACTIONS</span>
+      <span class="server-eyebrow server-eyebrow-muted">THAO TÁC NHANH</span>
       <h2 id="server-bulk-title">Kiểm tra kết nối</h2>
       <p>Chọn máy chủ trong danh sách để chạy kiểm tra SSH hoặc Ansible. Bootstrap sudo áp dụng cho toàn bộ inventory.</p>
     </div>
@@ -46,17 +36,17 @@
       {% for s in servers %}
         <input type="hidden" name="server_ids" value="{{ s.id }}">
       {% endfor %}
-      <label class="visually-hidden" for="server-sudo-password">Sudo password</label>
+      <label class="visually-hidden" for="server-sudo-password">Mật khẩu sudo hiện tại</label>
       <input
         id="server-sudo-password"
         class="form-control"
         type="password"
         name="sudo_password"
         autocomplete="current-password"
-        placeholder="Sudo password (nếu cần)"
+        placeholder="Mật khẩu sudo hiện tại (nếu cần)"
       >
       <button class="btn btn-warning" type="submit">Thiết lập NOPASSWD</button>
-      <p class="server-sudo-hint">Để trống nếu các máy đã cho phép sudo không cần mật khẩu.</p>
+      <p class="server-sudo-hint">Dùng mật khẩu hiện tại để cấp quyền sudo không cần mật khẩu. Để trống khi các máy đã dùng NOPASSWD.</p>
     </form>
   </div>
 </section>
@@ -102,8 +92,8 @@
           <td>
             <a class="server-name" href="{{ url_for('ui.server_detail', server_id=s.id) }}">{{ s.name }}</a>
             <div class="server-connection-meta">
-              <span><span class="server-meta-label">External</span><code>{{ s.ip }}</code></span>
-              <span><span class="server-meta-label">Internal</span><code>{{ s.get('internal_ip') or s.ip }}</code></span>
+              <span><span class="server-meta-label">IP ngoài</span><code>{{ s.ip }}</code></span>
+              <span><span class="server-meta-label">IP nội bộ</span><code>{{ s.get('internal_ip') or s.ip }}</code></span>
               <span><span class="server-meta-label">SSH</span><code>{{ s.ssh_user }}</code></span>
             </div>
             {% if s.preview or s.last_output %}

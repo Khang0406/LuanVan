@@ -8,6 +8,7 @@
   <link href="{{ url_for('static', filename='css/app.css') }}" rel="stylesheet">
 </head>
 <body class="auth-page">
+{% include '_flash_toasts.html' %}
 <main class="container auth-container py-5">
   <div class="card shadow-sm"><div class="card-body p-4">
     <h1 class="h4">Kiểm tra email của bạn</h1>

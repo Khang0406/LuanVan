@@ -3,6 +3,7 @@ import os
 
 BASE_DIR = Path(__file__).resolve().parents[1]
 
+
 class Config:
     """Minimal configuration for the UI prototype.
 

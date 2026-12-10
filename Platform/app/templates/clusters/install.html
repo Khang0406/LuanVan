@@ -1,30 +1,35 @@
 {% extends 'base.html' %}{% block content %}
-<h1>Wizard cài đặt Kubernetes bằng Ansible</h1>
-<p class="text-muted">Chọn master/worker, dry-run để kiểm tra inventory, sau đó chạy playbook cài K3s từ xa.</p>
-
-{% with messages = get_flashed_messages(with_categories=true) %}
-  {% if messages %}
-    <div class="mb-3">
-      {% for category, message in messages %}
-        <div class="alert alert-{{ category }} mb-2">{{ message }}</div>
-      {% endfor %}
-    </div>
-  {% endif %}
-{% endwith %}
+<h1>Trình cài đặt Kubernetes bằng Ansible</h1>
+<p class="text-muted">Tạo cụm K3s mới hoặc thêm Worker vào cụm đang hoạt động.</p>
 
 <div class="row g-4">
   <div class="col-lg-8">
     <div class="card soft-card">
       <div class="card-body p-4 mock-form">
-        <form method="post" id="cluster-install-form">
+        <form method="post">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-          <h4>1. Chọn máy chủ</h4>
+          {% if servers %}
+          <div class="mb-4">
+            <label class="form-label" for="cluster-target">Cụm đích</label>
+            <select class="form-select" name="cluster_id" id="cluster-target">
+              <option value="">Tạo cụm mới</option>
+              {% for id, name, master in join_targets %}
+              <option value="{{ id }}" {% if id == selected_cluster_id %}selected{% endif %}>Thêm Worker vào {{ name }} (Master {{ master }})</option>
+              {% endfor %}
+            </select>
+          </div>
+          {% endif %}
+          <h4>1. Máy chủ chưa cài Kubernetes <span class="badge text-bg-light">{{ servers|length }}</span></h4>
+          {% if servers %}
+          <p class="small text-muted">Với cụm hiện có, chỉ chọn các máy Worker cần thêm. Khi tạo cụm mới, chọn đúng một Master.</p>
+          {% endif %}
+          <div class="table-responsive">
           <table class="table align-middle">
             <thead>
               <tr>
                 <th>Chọn</th>
-                <th>Server</th>
-                <th>External IP / Internal IP</th>
+                <th>Máy chủ</th>
+                <th>IP ngoài / IP nội bộ</th>
                 <th>SSH user</th>
                 <th>Role khi cài</th>
               </tr>
@@ -33,26 +38,31 @@
               {% for s in servers %}
               <tr>
                 <td>
-                  <input class="form-check-input" type="checkbox" name="server_ids" value="{{ s.id }}" {% if s.install_selected %}checked{% endif %}>
+                  <input class="form-check-input m-0" style="width: 1.1rem; height: 1.1rem; min-height: 0" type="checkbox"
+                         id="cluster-select-{{ loop.index }}" name="server_ids" value="{{ s.id }}" aria-label="Chọn {{ s.name }}"
+                         {% if s.id in selected_roles %}checked{% endif %}>
                 </td>
-                <td>{{ s.name }}</td>
+                <td><label class="mb-0" for="cluster-select-{{ loop.index }}" style="cursor: pointer">{{ s.name }}</label></td>
                 <td><code>{{ s.ip }}</code><br><span class="small text-muted">K3s: {{ s.get('internal_ip') or s.ip }}</span></td>
                 <td><code>{{ s.ssh_user }}</code></td>
                 <td>
-                  <select class="form-select form-select-sm" name="role_{{ s.id }}">
-                    <option value="Master" {% if s.install_role == 'Master' %}selected{% endif %}>Master</option>
-                    <option value="Worker" {% if s.install_role != 'Master' %}selected{% endif %}>Worker</option>
+                  {% set role = selected_roles.get(s.id, s.role) %}
+                  <select class="form-select form-select-sm" name="role_{{ s.id }}" aria-label="Vai trò của {{ s.name }}" data-cluster-role>
+                    <option value="Master" {% if role == 'Master' %}selected{% endif %}>Master</option>
+                    <option value="Worker" {% if role != 'Master' %}selected{% endif %}>Worker</option>
                   </select>
                 </td>
               </tr>
               {% else %}
               <tr>
-                <td colspan="5" class="text-center text-muted py-4">Chưa có server nào. Hãy thêm server ở Server Inventory trước.</td>
+                <td colspan="5" class="text-center text-muted py-4">Hiện chưa có máy nào để cài. Bạn có thể thêm máy ở mục Máy chủ.</td>
               </tr>
               {% endfor %}
             </tbody>
           </table>
+          </div>
 
+          {% if servers %}
           <h4 class="mt-4">2. Cấu hình cài đặt</h4>
           <div class="row g-3">
             <div class="col-md-6">
@@ -68,46 +78,74 @@
               </select>
             </div>
             <div class="col-md-6">
-              <label class="form-label">Sudo password tùy chọn</label>
+              <label class="form-label" for="cluster-sudo-password">Mật khẩu sudo hiện tại (nếu cần)</label>
               <input
+                id="cluster-sudo-password"
                 class="form-control"
                 type="password"
                 name="sudo_password"
                 autocomplete="current-password"
-                placeholder="Có thể để trống nếu đã Bootstrap sudo"
+                placeholder="Để trống nếu tất cả máy đã dùng NOPASSWD"
               >
               <div class="form-text">
-                Chỉ cần nhập nếu node chưa được Bootstrap sudo NOPASSWD. Khuyến nghị bootstrap trước ở Server Inventory để không phải nhập nhiều lần.
-              </div>
-            </div>
-            <div class="col-md-12">
-              <div class="alert alert-info mb-0">
-                <div class="fw-semibold mb-2">Khuyến nghị: Bootstrap sudo NOPASSWD trước khi install</div>
-                <div class="mb-2">
-                  Playbook cần quyền <code>sudo</code> để cài package, tắt swap, cấu hình sysctl và cài K3s.
-                  Nếu đã bấm <strong>Bootstrap sudo NOPASSWD</strong> thành công ở Server Inventory,
-                  ô sudo password có thể để trống khi install Kubernetes.
-                </div>
-                <div class="small text-muted">
-                  Trường sudo password chỉ còn là phương án dự phòng cho lần install trực tiếp khi node chưa bootstrap.
-                  Luồng khuyến nghị: Test SSH → Test Ansible → Bootstrap sudo NOPASSWD → Install Kubernetes.
-                </div>
+                Platform kiểm tra mật khẩu trước khi cài trên máy cần xác thực sudo. Khi tất cả máy đã dùng NOPASSWD, hãy để trống ô này.
               </div>
             </div>
           </div>
 
           <div class="d-flex gap-2 mt-4">
-            <button class="btn btn-danger" type="submit" data-install-submit formaction="{{ url_for('ui.cluster_install_submit') }}">
+            <button class="btn btn-danger" type="submit" formaction="{{ url_for('ui.cluster_install_submit') }}">
               Install Kubernetes
             </button>
-            <button class="btn btn-outline-primary" type="submit" data-dry-run-submit formaction="{{ url_for('ui.cluster_dry_run') }}">
+            <button class="btn btn-outline-primary" type="submit" formaction="{{ url_for('ui.cluster_dry_run') }}">
               Dry-run inventory
             </button>
           </div>
-          <p class="form-text mt-2 mb-0">
-            Monitoring được triển khai riêng trong mục Monitoring để lỗi tài nguyên không làm hỏng bước cài K3s.
-          </p>
+          {% endif %}
         </form>
+      </div>
+    </div>
+
+    <div class="card soft-card mt-4" id="installed-servers">
+      <div class="card-body p-4">
+        <h4>Máy chủ đã cài Kubernetes <span class="badge text-bg-light">{{ installed_servers|length }}</span></h4>
+        {% if installed_servers %}
+        <p class="text-muted">Gỡ các Worker trước khi gỡ Master. Máy sẽ trở lại danh sách chưa cài sau khi gỡ thành công.</p>
+        <div class="table-responsive">
+          <table class="table align-middle mb-0">
+            <thead>
+              <tr><th>Máy chủ</th><th>IP nội bộ</th><th>Vai trò</th><th>Cụm</th><th>Thao tác</th></tr>
+            </thead>
+            <tbody>
+              {% for s in installed_servers %}
+              {% set cluster = clusters_by_id.get(s.cluster_id, {}) %}
+              <tr>
+                <td>{{ s.name }}</td>
+                <td><code>{{ s.internal_ip or s.ip }}</code></td>
+                <td>{{ s.role }}</td>
+                <td>
+                  {{ cluster.get('name', s.cluster_id) }}
+                  {% if cluster.get('status') == 'incomplete' %}
+                  <div class="small text-warning-emphasis">Cài đặt chưa hoàn tất</div>
+                  {% endif %}
+                </td>
+                <td>
+                  <form method="post" action="{{ url_for('ui.cluster_uninstall', server_id=s.id) }}"
+                        data-server-name="{{ s.name }}"
+                        onsubmit="return confirm('Gỡ Kubernetes khỏi ' + this.dataset.serverName + '? Thao tác này có thể xóa dữ liệu K3s lưu cục bộ trên máy.')">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="confirm_uninstall" value="yes">
+                    <button class="btn btn-sm btn-outline-danger" type="submit">Gỡ Kubernetes</button>
+                  </form>
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% else %}
+        <p class="text-muted mb-0">Chưa có máy nào được ghi nhận trong cụm Kubernetes.</p>
+        {% endif %}
       </div>
     </div>
 
@@ -115,9 +153,6 @@
     <div class="card soft-card mt-3">
       <div class="card-body p-4">
         <h4>Kết quả</h4>
-        {% if result_message %}
-          <p class="text-muted">{{ result_message }}</p>
-        {% endif %}
         {% set result_lines = result_output.split('\n') %}
         <pre class="log-panel mb-0" data-log-output data-log-source="cluster-log-source" data-page-size="20">{{ result_lines[-20:]|join('\n') }}</pre>
         <script type="application/json" id="cluster-log-source">{{ result_output|tojson }}</script>
@@ -129,7 +164,7 @@
   <div class="col-lg-4">
     <div class="card soft-card">
       <div class="card-body p-4">
-        <h4>Checklist</h4>
+        <h4>Danh sách kiểm tra</h4>
         <ul>
           <li>SSH từ máy web đến tất cả node</li>
           <li>Ansible ping thành công tới tất cả node</li>
@@ -145,7 +180,7 @@
       <div class="card-body p-4">
         <h4>Luồng thực hiện</h4>
         <ol class="mb-0">
-          <li>Chọn master/worker.</li>
+          <li>Chọn cụm đích và các máy cần cài.</li>
           <li>Bấm <strong>Dry-run inventory</strong> để xem trước file Ansible inventory.</li>
           <li>Nếu chưa bootstrap sudo, quay lại Server Inventory và bấm <strong>Bootstrap sudo NOPASSWD</strong>.</li>
           <li>Nếu inventory đúng, bấm <strong>Install Kubernetes</strong>.</li>
@@ -155,13 +190,20 @@
     </div>
   </div>
 </div>
+{% endblock %}
+{% block scripts %}
 <script>
-  document.getElementById("cluster-install-form")?.addEventListener("submit", (event) => {
-    if (!event.submitter?.matches("[data-install-submit]")) return;
-    event.submitter.disabled = true;
-    event.submitter.textContent = "Đang cài đặt...";
-    const dryRunButton = document.querySelector("[data-dry-run-submit]");
-    if (dryRunButton) dryRunButton.disabled = true;
-  });
+  const clusterTarget = document.getElementById('cluster-target');
+  if (clusterTarget) {
+    function syncClusterTarget() {
+      const joining = Boolean(clusterTarget.value);
+      document.querySelectorAll('[data-cluster-role]').forEach(role => {
+        role.disabled = joining;
+        if (joining) role.value = 'Worker';
+      });
+    }
+    clusterTarget.addEventListener('change', syncClusterTarget);
+    syncClusterTarget();
+  }
 </script>
 {% endblock %}

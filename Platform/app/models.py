@@ -281,6 +281,12 @@ class Project(db.Model):
         cascade="all, delete-orphan",
         passive_deletes=True,
     )
+    application_routes = db.relationship(
+        "ApplicationRoute",
+        back_populates="project",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
 
     @validates("status")
     def validate_status(self, _key: str, status: str) -> str:
@@ -295,6 +301,38 @@ class RBACPermission(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     key = db.Column(db.String(80), unique=True, nullable=False, index=True)
     description = db.Column(db.String(255), nullable=False, default="")
+
+
+class ApplicationRoute(db.Model):
+    """Globally unique hostname/path reservation for Traefik Ingress."""
+
+    __tablename__ = "application_routes"
+    __table_args__ = (
+        db.UniqueConstraint("hostname", "path", name="uq_application_route_host_path"),
+        db.UniqueConstraint(
+            "application_id", "service_name", name="uq_application_route_service"
+        ),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    project_id = db.Column(
+        db.Integer,
+        db.ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    application_id = db.Column(db.String(120), nullable=False, index=True)
+    service_name = db.Column(db.String(63), nullable=False)
+    hostname = db.Column(db.String(253), nullable=False, index=True)
+    path = db.Column(db.String(1024), nullable=False, default="/")
+    tls_enabled = db.Column(db.Boolean, nullable=False, default=True)
+    created_at = db.Column(
+        db.DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+    )
+
+    project = db.relationship("Project", back_populates="application_routes")
 
 
 class RBACRole(db.Model):

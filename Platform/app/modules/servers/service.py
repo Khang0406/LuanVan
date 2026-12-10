@@ -1,118 +1,17 @@
 import subprocess
+from ipaddress import IPv4Address, AddressValueError
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
-import shutil
-import sys
 from sqlalchemy import or_
 
 from app.security import temporary_ansible_extra_vars
 
 from app.config import BASE_DIR
 from app.db import db
-from app.models import InfrastructureServer
+from app.models import InfrastructureCluster, InfrastructureServer
 
 DATA_DIR = BASE_DIR / "app" / "data"
-ANSIBLE_CONTROLLER_IMAGE = "platform-ansible-controller:local"
-ANSIBLE_CONTROLLER_DOCKERFILE = BASE_DIR / "ansible" / "controller" / "Dockerfile"
-
-
-def _run_ansible_command(command: list[str], inventory_file: Path) -> tuple[subprocess.CompletedProcess[str], str]:
-    if sys.platform != "win32":
-        completed = subprocess.run(command, capture_output=True, text=True, timeout=40, check=False)
-        return completed, ""
-
-    ready, message = _ensure_ansible_controller()
-    if not ready:
-        return subprocess.CompletedProcess(command, 127, "", message), message
-
-    docker_args = list(command[1:])
-    filtered_args: list[str] = []
-    index = 0
-    while index < len(docker_args):
-        arg = docker_args[index]
-        if arg == "-i" and index + 1 < len(docker_args):
-            index += 2
-            continue
-        if arg == "--extra-vars" and index + 1 < len(docker_args):
-            extra = docker_args[index + 1]
-            if extra.startswith("@"):
-                extra_path = Path(extra[1:])
-                if extra_path.exists():
-                    copied = DATA_DIR / f"platform-{extra_path.name}"
-                    copied.write_bytes(extra_path.read_bytes())
-                    filtered_args.extend(["--extra-vars", f"@/inventory/{copied.name}"])
-                else:
-                    filtered_args.extend(["--extra-vars", extra])
-            else:
-                filtered_args.extend(["--extra-vars", extra])
-            index += 2
-            continue
-        filtered_args.append(arg)
-        index += 1
-
-    docker_command = [
-        "docker",
-        "run",
-        "--rm",
-        "--network",
-        "host",
-        "-v",
-        f"{(Path.home() / '.ssh').resolve()}:/root/.ssh",
-        "-v",
-        f"{DATA_DIR.resolve()}:/inventory:ro",
-        ANSIBLE_CONTROLLER_IMAGE,
-        "sh",
-        "-lc",
-        'chmod 600 /root/.ssh/id_ed25519 && exec "$@"',
-        "sh",
-        "ansible",
-        *filtered_args,
-        "-i",
-        f"/inventory/{inventory_file.name}",
-    ]
-    completed = subprocess.run(docker_command, capture_output=True, text=True, timeout=40, check=False)
-    return completed, ""
-
-
-def _ensure_ansible_controller() -> tuple[bool, str]:
-    if sys.platform != "win32":
-        if not shutil.which("ansible"):
-            return False, "Không tìm thấy lệnh Ansible trên máy chạy Platform."
-        return True, ""
-    if not shutil.which("docker"):
-        return False, "Không tìm thấy Docker để chạy Ansible controller Linux."
-
-    inspect = subprocess.run(
-        ["docker", "image", "inspect", ANSIBLE_CONTROLLER_IMAGE],
-        capture_output=True,
-        text=True,
-        timeout=20,
-        check=False,
-    )
-    if inspect.returncode == 0:
-        return True, ""
-    if not ANSIBLE_CONTROLLER_DOCKERFILE.exists():
-        return False, "Thiếu Dockerfile controller Ansible."
-
-    build = subprocess.run(
-        [
-            "docker",
-            "build",
-            "-t",
-            ANSIBLE_CONTROLLER_IMAGE,
-            "-f",
-            str(ANSIBLE_CONTROLLER_DOCKERFILE),
-            str(ANSIBLE_CONTROLLER_DOCKERFILE.parent),
-        ],
-        capture_output=True,
-        text=True,
-        timeout=300,
-        check=False,
-    )
-    if build.returncode == 0:
-        return True, ""
-    return False, f"Không thể build Ansible controller Docker:\n{build.stdout}\n{build.stderr}".strip()
 
 
 def _format_timestamp(value: datetime | None) -> str:
@@ -294,6 +193,42 @@ def update_server(updated_server: dict[str, Any]) -> None:
     db.session.commit()
 
 
+def update_server_management_ip(server_id: str, new_ip: str) -> dict[str, Any]:
+    """Update the SSH endpoint while retaining the server and K3s node identity."""
+    model = db.session.get(InfrastructureServer, server_id)
+    if model is None:
+        raise ValueError("Không tìm thấy máy chủ.")
+    try:
+        address = str(IPv4Address(new_ip.strip()))
+    except (AddressValueError, ValueError) as exc:
+        raise ValueError("External IP phải là địa chỉ IPv4 hợp lệ.") from exc
+    other = InfrastructureServer.query.filter(
+        InfrastructureServer.management_ip == address,
+        InfrastructureServer.id != server_id,
+    ).first()
+    if other is not None:
+        raise ValueError("External IP đã thuộc máy chủ khác trong inventory.")
+    if model.management_ip == address:
+        return _server_dict(model)
+    old_ip = model.management_ip
+    model.management_ip = address
+    model.status = "New"
+    model.ssh_status = ""
+    model.ansible_status = ""
+    model.sudo_status = ""
+    model.last_check = None
+    model.last_output = ""
+    model.preview = "Chưa kiểm tra địa chỉ mới"
+    model.updated_at = datetime.now(timezone.utc)
+    if model.cluster_id and model.role.lower() == "master":
+        cluster = db.session.get(InfrastructureCluster, model.cluster_id)
+        if cluster and cluster.master_ip == old_ip:
+            cluster.master_ip = address
+            cluster.updated_at = datetime.now(timezone.utc)
+    db.session.commit()
+    return _server_dict(model)
+
+
 def _ssh_key_args(server: dict[str, Any]) -> list[str]:
     key_path = server.get("ssh_key_path", "").strip()
     if not key_path:
@@ -320,12 +255,7 @@ def _ansible_inventory_content(server: dict[str, Any]) -> str:
     ]
 
     if expanded_key_path and expanded_key_path.exists():
-        inventory_key_path = (
-            "/root/.ssh/id_ed25519"
-            if sys.platform == "win32"
-            else str(expanded_key_path)
-        )
-        inventory_parts.append(f"ansible_ssh_private_key_file={inventory_key_path}")
+        inventory_parts.append(f"ansible_ssh_private_key_file={expanded_key_path}")
 
     return "[target]\n" + " ".join(inventory_parts) + "\n"
 
@@ -374,18 +304,26 @@ def test_ssh(server_id: str) -> tuple[bool, str]:
     ]
 
     try:
-        completed = subprocess.run(command, capture_output=True, text=True, timeout=15, check=False)
-        raw_output = (completed.stdout + completed.stderr).strip()
-        success = completed.returncode == 0
+        for _ in range(2):
+            try:
+                completed = subprocess.run(
+                    command, stdin=subprocess.DEVNULL, capture_output=True,
+                    text=True, timeout=15, check=False,
+                )
+            except subprocess.TimeoutExpired:
+                continue
+            raw_output = (completed.stdout + completed.stderr).strip()
+            success = completed.returncode == 0
+            break
+        else:
+            success = False
+            raw_output = "SSH quá thời gian chờ sau 2 lần thử (15 giây mỗi lần)."
     except FileNotFoundError:
         success = False
         raw_output = "Không tìm thấy lệnh SSH trên máy chạy Platform. Cài OpenSSH Client hoặc chạy Platform bằng WSL."
     except OSError as exc:
         success = False
         raw_output = f"Không thể chạy lệnh SSH: {exc}"
-    except subprocess.TimeoutExpired:
-        success = False
-        raw_output = "SSH timeout sau 15 giây."
 
     server["status"] = "Online" if success else "SSH Failed"
     server["last_check"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -445,9 +383,13 @@ def bootstrap_sudo_nopasswd(server_id: str, sudo_password: str) -> tuple[bool, s
         ]
 
         try:
-            completed, controller_error = _run_ansible_command(command, inventory_file)
-            if controller_error:
-                raise OSError(controller_error)
+            completed = subprocess.run(
+                command,
+                capture_output=True,
+                text=True,
+                timeout=40,
+                check=False,
+            )
             raw_output = (completed.stdout + completed.stderr).strip()
             success = completed.returncode == 0
         except FileNotFoundError:
@@ -501,9 +443,7 @@ def test_sudo_nopasswd(server_id: str) -> tuple[bool, str]:
     ]
 
     try:
-        completed, controller_error = _run_ansible_command(command, inventory_file)
-        if controller_error:
-            raise OSError(controller_error)
+        completed = subprocess.run(command, capture_output=True, text=True, timeout=25, check=False)
         raw_output = (completed.stdout + completed.stderr).strip()
         success = completed.returncode == 0 and "root" in raw_output
     except FileNotFoundError:
@@ -568,9 +508,7 @@ def test_ansible_ping(server_id: str) -> tuple[bool, str]:
     ]
 
     try:
-        completed, controller_error = _run_ansible_command(command, inventory_file)
-        if controller_error:
-            raise OSError(controller_error)
+        completed = subprocess.run(command, capture_output=True, text=True, timeout=25, check=False)
         raw_output = (completed.stdout + completed.stderr).strip()
         success = completed.returncode == 0 and "pong" in raw_output
     except FileNotFoundError:

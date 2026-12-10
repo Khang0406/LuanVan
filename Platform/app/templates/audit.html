@@ -1,30 +1,35 @@
 {% extends 'base.html' %}{% block content %}
 <div class="d-flex justify-content-between align-items-start mb-4">
   <div>
-    <h1>Audit Log</h1>
+    <h1>Nhật ký kiểm toán</h1>
     <p class="text-muted mb-0">Theo dõi thao tác thật của user trên hạ tầng, ứng dụng, monitoring và tài khoản.</p>
   </div>
-  <span class="badge text-bg-light">{{ logs|length }} event(s)</span>
+  <span class="badge text-bg-light">{{ total }} sự kiện</span>
 </div>
+{% set filter_endpoint = 'ui.audit' %}
+{% set show_action = true %}
+{% set status_options = [('SUCCESS', 'Thành công'), ('FAILED', 'Thất bại'), ('WARNING', 'Cảnh báo')] %}
+{% include '_activity_filter_form.html' %}
 
 <div class="card soft-card">
   <div class="card-body p-4">
     {% if not logs %}
-    <div class="alert alert-info mb-0">Chưa có audit event nào. Hệ thống sẽ ghi lại khi user đăng nhập, deploy, cài cluster, sửa monitoring hoặc thao tác server/app.</div>
+    <div class="alert alert-info mb-0">Không có sự kiện phù hợp với bộ lọc.</div>
     {% else %}
     <div class="table-responsive">
       <table class="table align-middle">
         <thead>
-          <tr><th>Time</th><th>User</th><th>Action</th><th>Target</th><th>Result</th><th>Message</th><th>IP</th></tr>
+          <tr><th>Thời gian</th><th>Dự án</th><th>Người dùng</th><th>Thao tác</th><th>Đối tượng</th><th>Kết quả</th><th>Thông báo</th><th>IP</th></tr>
         </thead>
-        <tbody data-log-pager data-page-size="20">
+        <tbody>
           {% for log in logs %}
-          <tr data-log-entry{% if loop.index > 20 %} hidden{% endif %}>
+          <tr>
             <td class="small text-muted">{{ log.time or log.created_at }}</td>
+            <td>{{ log.project_name }}</td>
             <td><strong>{{ log.user }}</strong><div class="small text-muted">{{ log.role }}</div></td>
             <td><code>{{ log.action }}</code></td>
             <td>{{ log.target }}</td>
-            <td><span class="badge text-bg-{{ 'success' if log.result == 'SUCCESS' else ('danger' if log.result == 'FAILED' else 'warning') }}">{{ log.result }}</span></td>
+            <td><span class="badge text-bg-{{ 'success' if log.result == 'SUCCESS' else ('danger' if log.result == 'FAILED' else 'warning') }}">{{ {'SUCCESS': 'Thành công', 'FAILED': 'Thất bại', 'WARNING': 'Cảnh báo'}.get(log.result, log.result) }}</span></td>
             <td class="small">{{ log.message }}</td>
             <td class="small text-muted">{{ log.ip }}</td>
           </tr>
@@ -32,6 +37,7 @@
         </tbody>
       </table>
     </div>
+    {% include '_activity_pagination.html' %}
     {% endif %}
   </div>
 </div>

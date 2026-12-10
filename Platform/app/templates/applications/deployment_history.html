@@ -1,0 +1,32 @@
+{% extends 'base.html' %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-4">
+  <div><h1>Lịch sử triển khai — {{ app.name }}</h1><p class="text-muted mb-0">Các phiên bản đã triển khai và thao tác rollback.</p></div>
+  <a class="btn btn-outline-secondary" href="{{ url_for('ui.application_detail', application_id=app.id) }}">Quay lại ứng dụng</a>
+</div>
+{% if has_project_permission('deployment:rollback') and not rollback_available %}
+<p class="small text-muted">Rollback khả dụng khi có bản triển khai Production trước đó đã sẵn sàng và còn manifest đã lưu.</p>
+{% endif %}
+<div class="card soft-card"><div class="card-body p-4"><div class="table-responsive">
+  <table class="table table-sm align-middle mb-0">
+    <thead><tr><th>Phiên bản</th><th>Commit / Image</th><th>Người thực hiện / Thời gian</th><th>Trạng thái</th><th>URL</th><th>Thao tác</th></tr></thead>
+    <tbody>
+    {% for deployment in deployments %}
+      <tr>
+        <td><strong>v{{ deployment.version }}</strong>{% if deployment.id == app.current_deployment_id %}<span class="badge text-bg-primary ms-1">Hiện tại</span>{% endif %}{% if deployment.rollback_of_deployment_id %}<div class="small text-muted">Khôi phục từ {{ deployment.rollback_of_deployment_id }}</div>{% endif %}</td>
+        <td><code>{{ deployment.commit_sha[:12] if deployment.commit_sha else '-' }}</code>{% for image in deployment.services %}<div class="small"><code>{{ image.image }}</code>{% if image.digest %}<br><code>{{ image.digest }}</code>{% endif %}</div>{% endfor %}</td>
+        <td>{{ deployment.actor }}<div class="small text-muted">{{ deployment.finished_at or deployment.started_at }}</div></td>
+        <td><span class="badge text-bg-{{ 'success' if deployment.status == 'Ready' else ('danger' if deployment.status == 'Failed' else 'warning') }}">{{ {'Ready': 'Sẵn sàng', 'Failed': 'Thất bại', 'Pending': 'Đang chờ'}.get(deployment.status, deployment.status) }}</span><div class="small text-muted">{{ deployment.deployment_mode }}</div></td>
+        <td>{% if deployment.url %}<a href="{{ deployment.url }}" target="_blank" rel="noopener">{{ deployment.url }}</a>{% else %}-{% endif %}</td>
+        <td><a class="btn btn-outline-secondary btn-sm" href="{{ url_for('ui.application_deployment_detail', application_id=app.id, deployment_id=deployment.id) }}">Chi tiết</a>
+          {% if has_project_permission('deployment:rollback') and deployment.rollback_eligible and deployment.deployment_mode == 'Production' and deployment.manifest and deployment.status == 'Ready' and deployment.id != app.current_deployment_id %}
+          <form class="d-inline" method="post" action="{{ url_for('ui.application_deployment_rollback', application_id=app.id, deployment_id=deployment.id) }}" onsubmit="return confirm('Rollback về v{{ deployment.version }}?');">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-outline-warning btn-sm" type="submit">Rollback</button>
+          </form>{% endif %}
+        </td>
+      </tr>
+    {% else %}<tr><td colspan="6" class="text-muted">Chưa có bản triển khai nào được lưu phiên bản.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+</div></div></div>
+{% endblock %}

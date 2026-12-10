@@ -3,6 +3,8 @@
 Nền tảng Kubernetes tự quản cho application/container đa service: GitHub
 webhook, pipeline `SOURCE → BUILD → TEST → PUSH → DEPLOY → VERIFY`, deployment
 history/rollback, PVC, quota, HPA, Prometheus/Grafana, logs, alert/SMTP và audit.
+Public web/API được route qua Traefik Ingress và có thể cấp TLS tự động bằng
+cert-manager/Let's Encrypt; service mới mặc định chỉ truy cập nội bộ.
 
 ## Chạy local
 
@@ -21,6 +23,17 @@ pip install -r requirements.txt
 python scripts/manage_database.py upgrade
 python run.py
 ```
+
+Để Web và Celery Worker tự khởi động lại cùng phiên đăng nhập trên máy demo
+Linux, cài systemd user services một lần:
+
+```bash
+python scripts/install_user_services.py
+systemctl --user status platform-web platform-worker
+```
+
+Production Kubernetes đã chạy Web và `pipeline-worker` cùng một Pod nên không
+cần cài các user service này.
 
 Mở terminal thứ hai để pipeline queued được xử lý (Celery worker):
 
@@ -84,6 +97,7 @@ kubectl kustomize k8s/platform | kubectl create --dry-run=client --validate=fals
 - [Phase A.5.3 — Kubernetes ResourceQuota và LimitRange](docs/phase-a53-kubernetes-quotas.md)
 - [Phase A.5.4 — Dashboard quota và cảnh báo](docs/phase-a54-quota-dashboard.md)
 - [Scale application theo service](docs/application-scaling.md)
+- [Phase B.1 — Traefik Ingress và TLS](docs/phase-b1-ingress-tls.md)
 - [Deployment runbook](docs/deployment-runbook.md)
 - [Backup/restore](docs/backup-restore.md)
 - [Security/RBAC](docs/security-model.md)

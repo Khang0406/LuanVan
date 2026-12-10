@@ -120,6 +120,8 @@ class ProjectTenancyTests(unittest.TestCase):
         client = self.client_for(self.alice_session, self.alpha_id)
         page = client.get("/applications")
         self.assertEqual(page.status_code, 200)
+        self.assertNotIn(b'href="/deployments/detail"', page.data)
+        self.assertNotIn(b">Deployments</a>", page.data)
         self.assertIn(b"alpha-app", page.data)
         self.assertNotIn(b"beta-app", page.data)
         self.assertEqual(client.get("/applications/beta-app").status_code, 404)
@@ -130,6 +132,12 @@ class ProjectTenancyTests(unittest.TestCase):
         self.assertEqual(ids, {"alpha-app"})
         forbidden = client.get(f"/api/v1/applications?project_id={self.beta_id}")
         self.assertEqual(forbidden.status_code, 403)
+
+        for legacy_path in ("/deployments", "/deployments/detail"):
+            with self.subTest(legacy_path=legacy_path):
+                legacy_deployments = client.get(legacy_path)
+                self.assertEqual(legacy_deployments.status_code, 302)
+                self.assertTrue(legacy_deployments.location.endswith("/applications"))
 
     def test_one_user_can_join_multiple_projects_and_disabled_membership_revokes_access(self):
         from app.db import db
@@ -216,14 +224,19 @@ class ProjectTenancyTests(unittest.TestCase):
 
         client = self.client_for(self.alice_session, self.alpha_id)
         csrf = self.csrf(client, "/applications/new")
+        creation_page = client.get("/applications/new")
+        self.assertNotIn("Docker image có sẵn".encode(), creation_page.data)
+        self.assertNotIn(b'name="docker_image"', creation_page.data)
+        self.assertIn(b'name="source_type" value="github"', creation_page.data)
         form = MultiDict([
             ("csrf_token", csrf),
             ("name", "new-alpha-app"),
             ("owner", "alpha-team"),
             ("source_type", "docker"),
             ("docker_image", "nginx:stable-alpine"),
+            ("github_url", "https://github.com/example/new-alpha-app.git"),
             ("service_names", "web"),
-            ("service_images", "nginx:stable-alpine"),
+            ("service_images", ""),
             ("service_ports", "80"),
             ("service_replicas", "1"),
             ("service_types", "ClusterIP"),
@@ -237,6 +250,8 @@ class ProjectTenancyTests(unittest.TestCase):
         self.assertEqual(response.status_code, 302)
         created = next(app for app in list_applications() if app["id"] == "new-alpha-app")
         self.assertEqual(created["project_id"], self.alpha_id)
+        self.assertEqual(created["source_type"], "github")
+        self.assertEqual(created["docker_image"], "")
 
     def test_archived_project_is_excluded_for_members_and_platform_admin(self):
         from app.db import db

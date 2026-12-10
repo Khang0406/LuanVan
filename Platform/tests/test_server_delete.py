@@ -1,6 +1,7 @@
 import os
 import unittest
 from pathlib import Path
+from subprocess import CompletedProcess, DEVNULL, TimeoutExpired
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
@@ -74,6 +75,28 @@ class ServerDeleteTests(unittest.TestCase):
 
                 self.assertFalse(success)
                 self.assertIn("Không tìm thấy lệnh Ansible", message)
+
+    def test_ssh_retries_once_after_timeout(self):
+        from app.modules.servers import service
+
+        timeout = TimeoutExpired("ssh", 15)
+        server = _server("worker-one", "Worker one")
+        for outcomes, expected, attempts in (
+            ([timeout, CompletedProcess("ssh", 0, "host-name\n", "")], True, 2),
+            ([timeout, timeout], False, 2),
+            ([CompletedProcess("ssh", 255, "", "Permission denied (publickey).")], False, 1),
+        ):
+            with self.subTest(outcomes=outcomes), patch.object(
+                service, "find_server", return_value=server.copy()
+            ), patch.object(service, "update_server") as update, patch.object(
+                service.subprocess, "run", side_effect=outcomes
+            ) as run:
+                success, message = service.test_ssh("worker-one")
+
+            self.assertEqual(success, expected, message)
+            self.assertEqual(run.call_count, attempts)
+            self.assertTrue(all(call.kwargs["stdin"] == DEVNULL for call in run.call_args_list))
+            self.assertEqual(update.call_args.args[0]["ssh_status"], "OK" if expected else "Failed")
 
     def test_delete_removes_only_target_and_generated_inventory(self):
         from app.modules.servers import service

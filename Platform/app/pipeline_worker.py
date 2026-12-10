@@ -11,7 +11,6 @@ import threading
 import uuid
 
 from app.delivery_store import claim_next_pipeline_run, migrate_default_json_state
-from app.worker import get_worker_flask_app
 from app.modules.pipeline.engine import (
     _run_pipeline_safely,
     recover_interrupted_pipeline_runs,
@@ -34,9 +33,8 @@ class PipelineWorker:
         self.stop_event.set()
 
     def prepare(self) -> int:
-        with get_worker_flask_app().app_context():
-            migrate_default_json_state()
-            interrupted = recover_interrupted_pipeline_runs()
+        migrate_default_json_state()
+        interrupted = recover_interrupted_pipeline_runs()
         if interrupted:
             LOGGER.warning(
                 "Marked %d run(s) Interrupted after an earlier worker stopped.",
@@ -45,14 +43,13 @@ class PipelineWorker:
         return interrupted
 
     def run_once(self) -> bool:
-        with get_worker_flask_app().app_context():
-            run = claim_next_pipeline_run(self.worker_id)
-            if not run:
-                return False
-            LOGGER.info("Claimed pipeline %s.", run["id"])
-            _run_pipeline_safely(run)
-            LOGGER.info("Finished pipeline %s.", run["id"])
-            return True
+        run = claim_next_pipeline_run(self.worker_id)
+        if not run:
+            return False
+        LOGGER.info("Claimed pipeline %s.", run["id"])
+        _run_pipeline_safely(run)
+        LOGGER.info("Finished pipeline %s.", run["id"])
+        return True
 
     def run_forever(self) -> None:
         self.prepare()

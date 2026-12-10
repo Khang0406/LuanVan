@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import functools
 import json
+import re
 import time
 from pathlib import Path
 from typing import Any
@@ -215,44 +216,69 @@ class PrometheusClient:
             )
         return result
 
-    def pod_ready_count(self, namespace: str = "") -> list[dict[str, Any]]:
+    @staticmethod
+    def _pod_matcher(application_id: str) -> str:
+        safe_id = re.sub(r"[^a-zA-Z0-9_.-]", "", application_id)
+        return f', pod=~"{safe_id}-.+"' if safe_id else ""
+
+    def pod_ready_count(
+        self, namespace: str = "", application_id: str = ""
+    ) -> list[dict[str, Any]]:
         """Count of pods with Ready condition, grouped by namespace (kube-state-metrics fallback cAdvisor)."""
         base = 'kube_pod_status_ready{condition="true"}'
         if namespace:
-            base = f'kube_pod_status_ready{{condition="true", namespace="{namespace}"}}'
+            base = (
+                'kube_pod_status_ready{condition="true", '
+                f'namespace="{namespace}"{self._pod_matcher(application_id)}}}'
+            )
         result = self.instant_query(f"sum({base}) by (namespace)")
         return result
 
-    def pod_restarts_total(self, namespace: str = "") -> list[dict[str, Any]]:
+    def pod_restarts_total(
+        self, namespace: str = "", application_id: str = ""
+    ) -> list[dict[str, Any]]:
         """Sum of pod container restarts, grouped by pod."""
         base = "kube_pod_container_status_restarts_total"
         if namespace:
-            base = f'kube_pod_container_status_restarts_total{{namespace="{namespace}"}}'
+            base = (
+                'kube_pod_container_status_restarts_total{'
+                f'namespace="{namespace}"{self._pod_matcher(application_id)}}}'
+            )
         result = self.instant_query(f"sum({base}) by (pod)")
         return result
 
-    def pod_cpu_millicores(self, namespace: str) -> list[dict[str, Any]]:
+    def pod_cpu_millicores(
+        self, namespace: str, application_id: str = ""
+    ) -> list[dict[str, Any]]:
         """Current CPU usage grouped by pod, expressed in millicores."""
         return self.instant_query(
             "sum(rate(container_cpu_usage_seconds_total"
-            f'{{namespace="{namespace}",container!="",container!="POD"}}[2m])) '
+            f'{{namespace="{namespace}",container!="",container!="POD"'
+            f'{self._pod_matcher(application_id)}}}[2m])) '
             "by (pod) * 1000"
         )
 
-    def pod_memory_bytes(self, namespace: str) -> list[dict[str, Any]]:
+    def pod_memory_bytes(
+        self, namespace: str, application_id: str = ""
+    ) -> list[dict[str, Any]]:
         """Current working-set memory grouped by pod."""
         return self.instant_query(
             "sum(container_memory_working_set_bytes"
-            f'{{namespace="{namespace}",container!="",container!="POD"}}) by (pod)'
+            f'{{namespace="{namespace}",container!="",container!="POD"'
+            f'{self._pod_matcher(application_id)}}}) by (pod)'
         )
 
-    def deployment_replicas(self, namespace: str) -> tuple[int, int]:
+    def deployment_replicas(
+        self, namespace: str, application_id: str = ""
+    ) -> tuple[int, int]:
         """Return desired and ready replicas for deployments in a namespace."""
         desired = self.instant_query(
-            f'sum(kube_deployment_spec_replicas{{namespace="{namespace}"}})'
+            f'sum(kube_deployment_spec_replicas{{namespace="{namespace}"'
+            f'{self._pod_matcher(application_id).replace("pod=", "deployment=")}}})'
         )
         ready = self.instant_query(
-            f'sum(kube_deployment_status_replicas_ready{{namespace="{namespace}"}})'
+            f'sum(kube_deployment_status_replicas_ready{{namespace="{namespace}"'
+            f'{self._pod_matcher(application_id).replace("pod=", "deployment=")}}})'
         )
 
         def value(rows: list[dict[str, Any]]) -> int:
@@ -263,13 +289,17 @@ class PrometheusClient:
 
         return value(desired), value(ready)
 
-    def hpa_replicas(self, namespace: str) -> list[dict[str, Any]]:
+    def hpa_replicas(
+        self, namespace: str, application_id: str = ""
+    ) -> list[dict[str, Any]]:
         """Return HPA current/max replica series."""
         current = self.instant_query(
-            f'kube_horizontalpodautoscaler_status_current_replicas{{namespace="{namespace}"}}'
+            f'kube_horizontalpodautoscaler_status_current_replicas{{namespace="{namespace}"'
+            f'{self._pod_matcher(application_id).replace("pod=", "horizontalpodautoscaler=")}}}'
         )
         maximum = self.instant_query(
-            f'kube_horizontalpodautoscaler_spec_max_replicas{{namespace="{namespace}"}}'
+            f'kube_horizontalpodautoscaler_spec_max_replicas{{namespace="{namespace}"'
+            f'{self._pod_matcher(application_id).replace("pod=", "horizontalpodautoscaler=")}}}'
         )
         maxima = {
             row.get("metric", {}).get("horizontalpodautoscaler", ""): row
@@ -296,11 +326,14 @@ class PrometheusClient:
         except (IndexError, KeyError, ValueError):
             return 0
 
-    def total_pods(self, namespace: str = "") -> int:
+    def total_pods(self, namespace: str = "", application_id: str = "") -> int:
         """Return total number of pods via kube-state-metrics."""
         base = "kube_pod_info"
         if namespace:
-            base = f'kube_pod_info{{namespace="{namespace}"}}'
+            base = (
+                f'kube_pod_info{{namespace="{namespace}"'
+                f'{self._pod_matcher(application_id)}}}'
+            )
         result = self.instant_query(f"count({base})")
         if not result:
             return 0

@@ -1,0 +1,105 @@
+{% extends 'base.html' %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-start mb-4">
+  <div>
+    <h1>Giám sát dự án</h1>
+    <p class="text-muted mb-0">{{ project.name }} · Cập nhật lúc <span id="monitoring-updated">{{ fetched_at }}</span></p>
+  </div>
+  <a class="btn btn-outline-primary btn-sm" href="{{ url_for('projects.project_subscription', project_id=project.id) }}">Xem hạn mức và gói sử dụng</a>
+</div>
+
+<div class="row g-3 mb-4">
+  <div class="col-md-4"><div class="card soft-card p-3 h-100"><div class="text-muted">Ứng dụng</div><h3 id="project-app-count">{{ summary.apps }}</h3></div></div>
+  <div class="col-md-4"><div class="card soft-card p-3 h-100"><div class="text-muted">Pod sẵn sàng</div><h3 id="project-pod-count">{{ summary.ready_pods }}/{{ summary.total_pods }}</h3></div></div>
+  <div class="col-md-4"><div class="card soft-card p-3 h-100"><div class="text-muted">Cảnh báo đang hoạt động</div><h3 id="project-alert-count">{{ alert_counts.active }}</h3></div></div>
+</div>
+
+<div class="row g-3 mb-4">
+  <div class="col-md-6"><div class="card soft-card p-3 h-100"><div class="text-muted">CPU đang dùng bởi ứng dụng</div><h3><span id="project-runtime-cpu">{{ runtime_usage.cpu_millicores }}</span>m</h3></div></div>
+  <div class="col-md-6"><div class="card soft-card p-3 h-100"><div class="text-muted">RAM đang dùng bởi ứng dụng</div><h3><span id="project-runtime-memory">{{ runtime_usage.memory_mib }}</span> MiB</h3></div></div>
+</div>
+
+<div class="card soft-card mb-4"><div class="card-body">
+  <h4>Mức tài nguyên đã phân bổ</h4>
+  <p class="text-muted small">Tính theo tài nguyên đã khai báo cho ứng dụng trong dự án. CPU và RAM thực tế ở trên lấy từ Prometheus hoặc metrics-server khi có dữ liệu.</p>
+  <div class="row g-3" id="project-quota-resources">
+  {% for resource in quota.resources %}
+    <div class="col-md-6 col-xl-4" data-quota-resource="{{ resource.key }}">
+      <div class="border rounded p-3 h-100">
+        <div class="text-muted small">{{ resource.label }}</div>
+        <div class="d-flex justify-content-between"><strong class="quota-values">{{ resource.used_display }} / {{ resource.limit_display }}</strong><span class="quota-percent">{{ resource.percentage }}%</span></div>
+        <div class="progress mt-2" style="height:8px"><div class="progress-bar quota-bar bg-{{ 'success' if resource.status == 'normal' else 'warning' if resource.status == 'warning' else 'danger' }}" style="width:{{ [resource.percentage, 100]|min }}%"></div></div>
+      </div>
+    </div>
+  {% endfor %}
+  </div>
+</div></div>
+
+<div class="card soft-card"><div class="card-body">
+  <h4>Sức khỏe ứng dụng</h4>
+  <p class="text-muted small">Chọn tên ứng dụng để xem trạng thái, node và Kubernetes Events của từng Pod.</p>
+  <div class="table-responsive"><table class="table align-middle mb-0"><thead><tr><th>Ứng dụng</th><th>Pod</th><th>Khởi động lại</th><th>Trạng thái</th></tr></thead>
+    <tbody id="project-app-metrics">
+    {% for app in app_metrics %}
+      <tr><td><a href="{{ url_for('ui.monitoring_application_pods', application_id=app.app_id) }}">{{ app.app_name or app.app_id }}</a></td><td>{{ app.ready_pods }}/{{ app.total_pods }}</td><td>{{ app.restarts }}</td><td>{{ {'Healthy': 'Ổn định', 'Degraded': 'Suy giảm', 'Unhealthy': 'Không ổn định'}.get(app.status, app.status) }}</td></tr>
+    {% else %}
+      <tr><td colspan="4" class="text-muted">Chưa có ứng dụng được triển khai.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+</div></div>
+
+<script>
+(function () {
+  var loading = false;
+  function refresh() {
+    if (document.hidden || loading) return;
+    loading = true;
+    fetch({{ url_for('ui.monitoring_api_metrics')|tojson }}, {credentials: 'same-origin', cache: 'no-store'})
+      .then(function (response) { if (!response.ok) throw new Error('Không tải được dữ liệu'); return response.json(); })
+      .then(function (data) {
+        if (data.project.id !== {{ project.id|tojson }}) return;
+        document.getElementById('monitoring-updated').textContent = data.fetched_at;
+        document.getElementById('project-app-count').textContent = data.summary.apps;
+        document.getElementById('project-pod-count').textContent = data.summary.ready_pods + '/' + data.summary.total_pods;
+        document.getElementById('project-alert-count').textContent = data.alert_counts.active;
+        document.getElementById('project-runtime-cpu').textContent = data.runtime_usage.cpu_millicores;
+        document.getElementById('project-runtime-memory').textContent = data.runtime_usage.memory_mib;
+        data.quota.resources.forEach(function (resource) {
+          var card = document.querySelector('[data-quota-resource="' + resource.key + '"]');
+          if (!card) return;
+          card.querySelector('.quota-values').textContent = resource.used_display + ' / ' + resource.limit_display;
+          card.querySelector('.quota-percent').textContent = resource.percentage + '%';
+          var bar = card.querySelector('.quota-bar');
+          bar.style.width = Math.min(resource.percentage, 100) + '%';
+          bar.className = 'progress-bar quota-bar bg-' + (resource.status === 'normal' ? 'success' : resource.status === 'warning' ? 'warning' : 'danger');
+        });
+        var body = document.getElementById('project-app-metrics');
+        body.replaceChildren();
+        if (!data.app_metrics.length) {
+          var empty = body.insertRow().insertCell();
+          empty.colSpan = 4;
+          empty.className = 'text-muted';
+          empty.textContent = 'Chưa có ứng dụng được triển khai.';
+        }
+        data.app_metrics.forEach(function (app) {
+          var row = body.insertRow();
+          var link = document.createElement('a');
+          link.href = {{ url_for('ui.monitoring')|tojson }} + '/applications/' + encodeURIComponent(app.app_id) + '/pods';
+          link.textContent = app.app_name || app.app_id;
+          row.insertCell().appendChild(link);
+          [app.ready_pods + '/' + app.total_pods, app.restarts,
+            {'Healthy': 'Ổn định', 'Degraded': 'Suy giảm', 'Unhealthy': 'Không ổn định'}[app.status] || app.status]
+            .forEach(function (value) { row.insertCell().textContent = value; });
+        });
+      })
+      .catch(function () { document.getElementById('monitoring-updated').textContent = 'Tạm thời không cập nhật được'; })
+      .finally(function () { loading = false; });
+  }
+  setInterval(refresh, 10000);
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden) refresh();
+  });
+})();
+</script>
+{% endblock %}

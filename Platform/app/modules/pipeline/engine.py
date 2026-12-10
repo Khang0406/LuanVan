@@ -497,12 +497,20 @@ def _run_pipeline(pipeline_run: dict[str, Any]) -> None:
                 if has_php or has_composer:
                     public_image = "php:8.2-apache"
                 elif has_package_json:
-                    public_image = "node:18-alpine"
+                    from app.modules.pipeline.build import detect_node_runtime
+
+                    try:
+                        public_image = detect_node_runtime(source_dir)["image"]
+                    except ValueError as exc:
+                        _update_stage(pipeline_run, "DEPLOY", "Failed", str(exc))
+                        _stop_failed_pipeline(pipeline_run, "DEPLOY", application)
+                        return
                 elif has_python:
                     public_image = "python:3.11-slim"
 
             for svc in application["services"]:
-                svc["image"] = public_image
+                if svc.get("build_required", True):
+                    svc["image"] = public_image
             pipeline_run["image"] = public_image
             add_activity(application, "PIPELINE", f"Sử dụng image public {public_image} (development fallback)", "Done")
 
@@ -600,9 +608,8 @@ def _run_pipeline(pipeline_run: dict[str, Any]) -> None:
         except Exception as sm_exc:
             add_activity(application, "PIPELINE", f"ServiceMonitor creation failed: {sm_exc}", "Warning")
     else:
-        safe_output = mask_secrets(output)[:1000]
-        _update_stage(pipeline_run, "DEPLOY", "Failed", safe_output)
-        add_activity(application, "PIPELINE", f"Deploy thất bại: {safe_output}", "Failed")
+        _update_stage(pipeline_run, "DEPLOY", "Failed", output[:200])
+        add_activity(application, "PIPELINE", f"Deploy thất bại: {output[:200]}", "Failed")
         _stop_failed_pipeline(pipeline_run, "DEPLOY", application)
         return
 
@@ -660,21 +667,6 @@ def _run_pipeline_safely(pipeline_run: dict[str, Any]) -> None:
             "PIPELINE",
         )
         safe_message = mask_secrets(f"Unexpected pipeline error: {exc}")
-        LOGGER.exception(
-            "Unexpected pipeline error run=%s stage=%s",
-            pipeline_run.get("id", ""),
-            active_stage,
-        )
-        pipeline_run["error"] = safe_message
-        if active_stage == "PIPELINE":
-            active_stage = next(
-                (
-                    stage.get("name", "PIPELINE")
-                    for stage in pipeline_run.get("stages", [])
-                    if stage.get("status") == "Waiting"
-                ),
-                "PIPELINE",
-            )
         if active_stage != "PIPELINE":
             _update_stage(pipeline_run, active_stage, "Failed", safe_message)
         if application:
@@ -682,6 +674,7 @@ def _run_pipeline_safely(pipeline_run: dict[str, Any]) -> None:
         else:
             pipeline_run["status"] = "Failed"
             pipeline_run["finished_at"] = _now()
+            pipeline_run["error"] = safe_message
             _save_pipeline_run(pipeline_run)
             _finish_pipeline_job(pipeline_run)
 
@@ -863,6 +856,8 @@ def load_all_pipeline_events(application_ids: set[str] | None = None) -> list[di
             status = stage.get("status", "")
             if status in ("Done", "Failed", "Running"):
                 events.append({
+                    "run_id": run.get("id", ""),
+                    "application_id": application_id,
                     "time": (
                         stage.get("finished_at", "")
                         or stage.get("started_at", "")

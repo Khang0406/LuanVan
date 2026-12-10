@@ -7,16 +7,6 @@
   <a class="btn btn-outline-secondary" href="{{ url_for('ui.applications') }}">Danh sách</a>
 </div>
 
-{% with messages = get_flashed_messages(with_categories=true) %}
-  {% if messages %}
-    <div class="mb-3">
-      {% for category, message in messages %}
-        <div class="alert alert-{{ category }} mb-2">{{ message }}</div>
-      {% endfor %}
-    </div>
-  {% endif %}
-{% endwith %}
-
 <form method="post" id="multi-service-form" class="row g-4">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <!-- Application info -->
@@ -39,30 +29,20 @@
             {% endif %}
           </div>
           <div class="col-md-4">
-            <label class="form-label">Owner/team *</label>
+            <label class="form-label">Chủ sở hữu / nhóm *</label>
             <input class="form-control" name="owner" value="{{ form.owner or current_user.username }}" placeholder="Tự động từ tài khoản">
           </div>
-          <div class="col-md-4">
-            <label class="form-label">Nguồn deploy</label>
-            <select class="form-select" name="source_type">
-              <option value="docker" {{ 'selected' if form.source_type != 'github' else '' }}>Docker image có sẵn</option>
-              <option value="github" {{ 'selected' if form.source_type == 'github' else '' }}>GitHub source code</option>
-            </select>
-          </div>
-          <div class="col-md-4">
-            <label class="form-label">Docker image *</label>
-            <input class="form-control" name="docker_image" value="{{ form.docker_image or '' }}" placeholder="nginx:stable-alpine">
-            <div class="form-text">Dùng image này cho service chính.</div>
-          </div>
-          <div class="col-md-6 github-only" style="display:{{ 'block' if form.source_type == 'github' else 'none' }};">
-            <label class="form-label">GitHub repository</label>
+          <input type="hidden" name="source_type" value="github">
+          <div class="col-md-8 github-only">
+            <label class="form-label">GitHub repository *</label>
             <div class="input-group">
-              <input class="form-control" name="github_url" value="{{ form.github_url or '' }}" placeholder="https://github.com/org/repo" {{ 'required' if form.source_type == 'github' else '' }}>
+              <input class="form-control" name="github_url" value="{{ form.github_url or '' }}" placeholder="https://github.com/org/repo" required>
               <button class="btn btn-outline-primary" type="button" id="analyze-repository-btn">Phân tích repository</button>
             </div>
+            <div class="form-text">Hệ thống phân tích source code và tự build image cho từng service.</div>
           </div>
           <div class="col-md-3 github-only advanced-github" style="display:{{ 'block' if form.source_type == 'github' else 'none' }};">
-            <label class="form-label">Default branch</label>
+            <label class="form-label">Nhánh mặc định</label>
             <input class="form-control" name="default_branch" value="{{ form.default_branch or 'main' }}" placeholder="main">
           </div>
           <div class="col-md-3 github-only advanced-github" style="display:{{ 'block' if form.source_type == 'github' else 'none' }};">
@@ -74,30 +54,30 @@
             <input class="form-control" name="build_context" value="{{ form.build_context or '.' }}" placeholder=".">
           </div>
           <div class="col-md-3 github-only" style="display:{{ 'block' if form.source_type == 'github' else 'none' }};">
-            <label class="form-label">Dockerfile path</label>
+            <label class="form-label">Đường dẫn Dockerfile</label>
             <input class="form-control" name="dockerfile_path" value="{{ form.dockerfile_path or 'Dockerfile' }}" placeholder="Dockerfile">
           </div>
           <div class="col-md-4 github-only" style="display:{{ 'block' if form.source_type == 'github' else 'none' }};">
-            <label class="form-label">Deployment profile</label>
+            <label class="form-label">Cấu hình triển khai</label>
             <select class="form-select" name="runtime_profile">
-              {% for value, label in [('auto','Tự nhận diện'),('dockerfile','Dockerfile'),('static','Static web'),('php','PHP/Apache'),('node','Node.js'),('python','Python'),('java','Java'),('go','Go'),('custom','Custom Dockerfile')] %}
+              {% for value, label in [('auto','Tự nhận diện'),('dockerfile','Dockerfile'),('static','Web tĩnh'),('php','PHP/Apache'),('node','Node.js'),('python','Python'),('java','Java'),('go','Go'),('custom','Dockerfile tùy chỉnh')] %}
               <option value="{{ value }}" {{ 'selected' if (form.runtime_profile or 'auto') == value else '' }}>{{ label }}</option>
               {% endfor %}
             </select>
           </div>
           <div class="col-12 github-only" id="repository-analysis-result" style="display:none;"></div>
           <div class="col-md-4 github-only advanced-github" style="display:{{ 'block' if form.source_type == 'github' else 'none' }};">
-            <label class="form-label">Deployment mode</label>
+            <label class="form-label">Chế độ triển khai</label>
             <select class="form-select" name="deployment_mode">
-              <option value="production" {{ 'selected' if form.deployment_mode != 'development' else '' }}>Production</option>
-              <option value="development" {{ 'selected' if form.deployment_mode == 'development' else '' }}>Development</option>
+              <option value="production" {{ 'selected' if form.deployment_mode != 'development' else '' }}>Vận hành (Production)</option>
+              <option value="development" {{ 'selected' if form.deployment_mode == 'development' else '' }}>Thử nghiệm (Development)</option>
             </select>
           </div>
           <div class="col-md-8 github-only advanced-github" style="display:{{ 'block' if form.source_type == 'github' else 'none' }};">
             <div class="form-check mt-4">
               <input class="form-check-input" type="checkbox" name="development_fallback_enabled" id="development-fallback"
                      {{ 'checked' if form.development_fallback_enabled else '' }}>
-              <label class="form-check-label" for="development-fallback">Cho phép Development fallback</label>
+              <label class="form-check-label" for="development-fallback">Cho phép triển khai dự phòng khi thử nghiệm</label>
             </div>
           </div>
           <div class="col-md-6">
@@ -149,7 +129,7 @@
                    value="{{ form.database_name or '' }}" placeholder="Tự động theo tên application">
           </div>
           <div class="col-md-4">
-            <label class="form-label">Username</label>
+            <label class="form-label">Tên người dùng</label>
             <input class="form-control database-input" name="database_username"
                    value="{{ form.database_username or 'app' }}" placeholder="app">
           </div>
@@ -251,7 +231,7 @@
     <div class="card soft-card">
       <div class="card-body p-4">
         <div class="d-flex justify-content-between align-items-center mb-3">
-          <h5 class="mb-0">Services</h5>
+          <h5 class="mb-0">Dịch vụ</h5>
           <button type="button" class="btn btn-outline-primary btn-sm" id="add-service-btn">+ Thêm service</button>
         </div>
         {% if form.getlist is defined %}
@@ -269,8 +249,15 @@
              data-workload-types="{{ form.getlist('service_workload_types')|join('|||') }}"
              data-runtime-profiles="{{ form.getlist('service_runtime_profiles')|join('|||') }}"
              data-database-bindings="{{ form.getlist('service_database_bindings')|join('|||') }}"
+             data-ingress-hosts="{{ form.getlist('service_ingress_hosts')|join('|||') }}"
+             data-ingress-paths="{{ form.getlist('service_ingress_paths')|join('|||') }}"
+             data-ingress-tls="{{ form.getlist('service_ingress_tls')|join('|||') }}"
+             data-auto-routes="{{ form.getlist('service_auto_routes')|join('|||') }}"
              data-build-contexts="{{ form.getlist('service_build_contexts')|join('|||') }}"
-             data-dockerfiles="{{ form.getlist('service_dockerfile_paths')|join('|||') }}"></div>
+             data-dockerfiles="{{ form.getlist('service_dockerfile_paths')|join('|||') }}"
+             data-build-required="{{ form.getlist('service_build_required')|join('|||') }}"
+             data-probe-modes="{{ form.getlist('service_probe_modes')|join('|||') }}"
+             data-health-paths="{{ form.getlist('service_health_paths')|join('|||') }}"></div>
         {% endif %}
         <div id="services-container">
           <template id="service-template">
@@ -281,10 +268,8 @@
                   <label class="form-label">Tên service</label>
                   <input class="form-control service-name" name="service_names" placeholder="web" required>
                 </div>
-                <div class="col-md-4">
-                  <label class="form-label">Docker image</label>
-                  <input class="form-control service-image" name="service_images" placeholder="nginx:stable-alpine (để trống dùng default)">
-                </div>
+                <input class="service-image" type="hidden" name="service_images" value="">
+                <input class="service-build-required" type="hidden" name="service_build_required" value="on">
                 <div class="col-md-4">
                   <label class="form-label">Command (cách dấu phẩy)</label>
                   <input class="form-control service-command" name="service_commands" placeholder="python,app.py">
@@ -294,24 +279,25 @@
                   <select class="form-select service-workload-type" name="service_workload_types">
                     <option value="web">Web/API (có Service)</option>
                     <option value="worker">Worker (không public port)</option>
+                    <option value="internal">Internal/Redis (chỉ nội bộ)</option>
                   </select>
                 </div>
                 <div class="col-md-4 github-only-service">
-                  <label class="form-label">Runtime profile</label>
+                  <label class="form-label">Cấu hình chạy</label>
                   <select class="form-select service-runtime-profile" name="service_runtime_profiles">
                     <option value="auto">Tự nhận diện</option>
                     <option value="dockerfile">Dockerfile</option>
-                    <option value="static">Static web</option>
+                    <option value="static">Web tĩnh</option>
                     <option value="php">PHP/Apache</option>
                     <option value="node">Node.js</option>
                     <option value="python">Python</option>
                     <option value="java">Java</option>
                     <option value="go">Go</option>
-                    <option value="custom">Custom Dockerfile</option>
+                    <option value="custom">Dockerfile tùy chỉnh</option>
                   </select>
                 </div>
                 <div class="col-md-4">
-                  <label class="form-label">Managed database</label>
+                  <label class="form-label">Cơ sở dữ liệu được quản lý</label>
                   <select class="form-select service-database-binding" name="service_database_bindings">
                     <option value="off">Không kết nối</option>
                     <option value="on">Inject biến DB_*</option>
@@ -326,38 +312,63 @@
                   <input class="form-control service-dockerfile" name="service_dockerfile_paths" value="Dockerfile" placeholder="frontend/Dockerfile">
                 </div>
                 <div class="col-md-3">
-                  <label class="form-label">Port</label>
+                  <label class="form-label">Cổng</label>
                   <input class="form-control service-port" type="number" name="service_ports" value="80" required>
                 </div>
                 <div class="col-md-3">
-                  <label class="form-label">Replicas</label>
+                  <label class="form-label">Số bản sao</label>
                   <input class="form-control service-replicas" type="number" min="1" name="service_replicas" value="1">
                 </div>
                 <div class="col-md-3">
-                  <label class="form-label">Service type</label>
-                  <select class="form-select service-type" name="service_types">
-                    <option value="NodePort">NodePort</option>
-                    <option value="ClusterIP">ClusterIP</option>
-                    <option value="LoadBalancer">LoadBalancer</option>
+                  <label class="form-label">Truy cập</label>
+                  <select class="form-select service-public" name="service_publics">
+                    <option value="on">Công khai qua HTTPS</option>
+                    <option value="off">Chỉ nội bộ</option>
                   </select>
                 </div>
-                <div class="col-md-3">
-                  <label class="form-label">NodePort</label>
-                  <input class="form-control service-node-port" name="service_node_ports" placeholder="30080">
-                </div>
+                <input class="service-type" type="hidden" name="service_types" value="ClusterIP">
+                <input class="service-node-port" type="hidden" name="service_node_ports" value="">
                 <div class="col-md-3">
                   <label class="form-label">Args (cách dấu phẩy)</label>
                   <input class="form-control service-args" name="service_args" placeholder="--config,prod.yml">
                 </div>
-                <div class="col-md-3">
-                  <label class="form-label">Phạm vi truy cập</label>
-                  <select class="form-select service-public" name="service_publics">
-                    <option value="on">Public</option>
-                    <option value="off">Internal</option>
+                <input class="service-auto-route" type="hidden" name="service_auto_routes" value="on">
+                <input class="service-ingress-tls" type="hidden" name="service_ingress_tls" value="on">
+                <div class="col-12 service-web-access">
+                  <div class="alert alert-success py-2 mb-2 small">
+                    Khi deploy, hệ thống tự tạo URL HTTPS và chứng chỉ TLS cho web service này.
+                  </div>
+                  <div class="row g-2 mb-2">
+                    <div class="col-md-6">
+                      <label class="form-label">Đường dẫn chính</label>
+                      <input class="form-control service-ingress-path" name="service_ingress_paths" value="/" placeholder="/booking">
+                      <div class="form-text">Ví dụ ứng dụng Tomcat tại booking.war dùng <code>/booking</code>.</div>
+                    </div>
+                  </div>
+                  <details>
+                    <summary class="small text-primary">Tên miền riêng (không bắt buộc)</summary>
+                    <div class="mt-2">
+                      <label class="form-label">Tên miền riêng</label>
+                      <input class="form-control service-ingress-host" name="service_ingress_hosts" placeholder="app.tenmiencuaban.com">
+                      <div class="form-text">Chỉ nhập domain bạn sở hữu và đã trỏ DNS về IP cluster. Để trống để dùng URL HTTPS tự động.</div>
+                    </div>
+                  </details>
+                </div>
+                <div class="col-md-4">
+                  <label class="form-label">Kiểm tra sức khỏe</label>
+                  <select class="form-select service-probe-mode" name="service_probe_modes">
+                    <option value="tcp">TCP (khuyến nghị mặc định)</option>
+                    <option value="http">Đường dẫn HTTP</option>
+                    <option value="off">Tắt</option>
                   </select>
                 </div>
+                <div class="col-md-8 service-health-path-field">
+                  <label class="form-label">Đường dẫn kiểm tra</label>
+                  <input class="form-control service-health-path" name="service_health_paths" value="/" placeholder="/health">
+                  <div class="form-text">Chỉ dùng khi chọn HTTP; nên là endpoint trả 2xx/3xx.</div>
+                </div>
                 <div class="col-12">
-                  <label class="form-label">Environment variables</label>
+                  <label class="form-label">Biến môi trường</label>
                   <textarea class="form-control service-env" name="service_envs" rows="3" placeholder="KEY=value&#10;API_URL=https://example.com"></textarea>
                 </div>
               </div>
@@ -415,6 +426,7 @@
     const block = clone.querySelector('.service-block');
     block.querySelector('.service-name').value = data.name || '';
     block.querySelector('.service-image').value = data.image || '';
+    block.querySelector('.service-build-required').value = data.buildRequired === false ? 'off' : 'on';
     block.querySelector('.service-command').value = data.command || '';
     block.querySelector('.service-workload-type').value = data.workloadType || 'web';
     block.querySelector('.service-runtime-profile').value = data.runtimeProfile || document.querySelector('[name="runtime_profile"]').value || 'auto';
@@ -427,10 +439,36 @@
     if (data.type) block.querySelector('.service-type').value = data.type;
     block.querySelector('.service-node-port').value = data.nodePort || '';
     block.querySelector('.service-public').value = data.public !== false ? 'on' : 'off';
+    block.querySelector('.service-ingress-host').value = data.ingressHost || '';
+    block.querySelector('.service-ingress-path').value = data.ingressPath || '/';
+    block.querySelector('.service-ingress-tls').value = data.ingressTls === false ? 'off' : 'on';
+    block.querySelector('.service-auto-route').value = data.autoRoute === false ? 'off' : 'on';
     block.querySelector('.service-env').value = data.env || '';
+    block.querySelector('.service-probe-mode').value = data.probeMode || (data.workloadType === 'worker' ? 'off' : 'tcp');
+    block.querySelector('.service-health-path').value = data.healthPath || data.ingressPath || '/';
     block.querySelectorAll('.github-only-service').forEach(el => {
       el.style.display = sourceSelect && sourceSelect.value === 'github' ? 'block' : 'none';
     });
+    const workloadSelect = block.querySelector('.service-workload-type');
+    const publicSelect = block.querySelector('.service-public');
+    const probeSelect = block.querySelector('.service-probe-mode');
+    const syncExposure = () => {
+      const isWeb = workloadSelect.value === 'web';
+      if (!isWeb) publicSelect.value = 'off';
+      const isPublicWeb = isWeb && publicSelect.value === 'on';
+      block.querySelector('.service-auto-route').value = isPublicWeb ? 'on' : 'off';
+      block.querySelector('.service-ingress-tls').value = isPublicWeb ? 'on' : 'off';
+      block.querySelector('.service-ingress-host').readOnly = !isPublicWeb;
+      block.querySelector('.service-web-access').style.display = isPublicWeb ? 'block' : 'none';
+    };
+    const syncProbe = () => {
+      block.querySelector('.service-health-path-field').style.display = probeSelect.value === 'http' ? 'block' : 'none';
+    };
+    workloadSelect.addEventListener('change', syncExposure);
+    publicSelect.addEventListener('change', syncExposure);
+    probeSelect.addEventListener('change', syncProbe);
+    syncExposure();
+    syncProbe();
     block.querySelector('.remove-service-btn').addEventListener('click', function () {
       if (container.querySelectorAll('.service-block').length > 1) { block.remove(); }
     });
@@ -438,7 +476,7 @@
   }
 
   function addService(data) {
-    container.appendChild(createServiceBlock(data || { name: '', image: '', command: '', port: 80, replicas: 1, type: 'NodePort', nodePort: '', args: '', public: true, env: '' }));
+    container.appendChild(createServiceBlock(data || { name: '', image: '', command: '', port: 80, replicas: 1, type: 'ClusterIP', nodePort: '', args: '', public: true, autoRoute: true, env: '' }));
   }
 
   const prefillEl = document.getElementById('prefill-data');
@@ -457,25 +495,38 @@
     const workloadTypes = (prefillEl.getAttribute('data-workload-types') || '').split('|||');
     const runtimeProfiles = (prefillEl.getAttribute('data-runtime-profiles') || '').split('|||');
     const databaseBindings = (prefillEl.getAttribute('data-database-bindings') || '').split('|||');
+    const ingressHosts = (prefillEl.getAttribute('data-ingress-hosts') || '').split('|||');
+    const ingressPaths = (prefillEl.getAttribute('data-ingress-paths') || '').split('|||');
+    const ingressTls = (prefillEl.getAttribute('data-ingress-tls') || '').split('|||');
+    const autoRoutes = (prefillEl.getAttribute('data-auto-routes') || '').split('|||');
     const buildContexts = (prefillEl.getAttribute('data-build-contexts') || '').split('|||');
     const dockerfiles = (prefillEl.getAttribute('data-dockerfiles') || '').split('|||');
+    const buildRequired = (prefillEl.getAttribute('data-build-required') || '').split('|||');
+    const probeModes = (prefillEl.getAttribute('data-probe-modes') || '').split('|||');
+    const healthPaths = (prefillEl.getAttribute('data-health-paths') || '').split('|||');
     for (let i = 0; i < names.length; i++) {
       addService({
         name: names[i] || '', image: images[i] || '', command: commands[i] || '',
-        port: ports[i] || 80, replicas: replicasList[i] || 1, type: types[i] || 'NodePort',
+        port: ports[i] || 80, replicas: replicasList[i] || 1, type: types[i] || 'ClusterIP',
         nodePort: nodePorts[i] || '', args: argsList[i] || '',
         public: publics[i] !== 'off', env: envs[i] || '',
         workloadType: workloadTypes[i] || 'web', buildContext: buildContexts[i] || '.',
         runtimeProfile: runtimeProfiles[i] || 'auto',
         databaseBinding: databaseBindings[i] === 'on',
+        ingressHost: ingressHosts[i] || '', ingressPath: ingressPaths[i] || '/',
+        ingressTls: ingressTls[i] !== 'off',
+        autoRoute: autoRoutes[i] !== 'off',
         dockerfile: dockerfiles[i] || 'Dockerfile',
+        buildRequired: buildRequired[i] !== 'off',
+        probeMode: probeModes[i] || (workloadTypes[i] === 'worker' ? 'off' : 'tcp'),
+        healthPath: healthPaths[i] || '/',
       });
     }
   } else {
-    addService({ name: 'web', port: 80, replicas: 1, type: 'NodePort', public: true });
+    addService({ name: 'web', port: 80, replicas: 1, type: 'ClusterIP', public: true, autoRoute: true });
   }
 
-  addBtn.addEventListener('click', () => addService({ port: 80, replicas: 1, type: 'NodePort', public: true }));
+  addBtn.addEventListener('click', () => addService({ port: 80, replicas: 1, type: 'ClusterIP', public: true, autoRoute: true }));
 
   const analyzeButton = document.getElementById('analyze-repository-btn');
   const analysisResult = document.getElementById('repository-analysis-result');
@@ -520,17 +571,24 @@
             image: service.image || '',
             port: service.port || 80,
             replicas: 1,
-            type: service.public ? 'NodePort' : 'ClusterIP',
+            type: 'ClusterIP',
             public: Boolean(service.public),
+            autoRoute: Boolean(service.public),
             workloadType: service.workload_type || 'web',
             runtimeProfile: service.runtime_profile || analysis.profile || 'auto',
             buildContext: service.build_context || '.',
             dockerfile: service.dockerfile_path || 'Dockerfile',
             databaseBinding: Boolean(service.database_binding),
+            ingressPath: service.path || '/',
+            buildRequired: service.build_required !== false,
+            probeMode: service.probe || (service.workload_type === 'worker' ? 'off' : 'tcp'),
+            healthPath: service.health_path || service.path || '/',
           }));
         }
         const suggestedDatabase = analysis.databases && analysis.databases.length ? analysis.databases[0] : null;
         if (suggestedDatabase || analysis.database) {
+          databaseEnabled.checked = true;
+          databaseEnabled.dispatchEvent(new Event('change'));
           document.querySelector('[name="database_engine"]').value = suggestedDatabase ? suggestedDatabase.engine : analysis.database;
           document.getElementById('database-card').open = true;
           if (suggestedDatabase) {

@@ -13,24 +13,6 @@ from app.json_store import mask_secrets
 from app.secret_store import get_secret_map
 
 
-def _is_retryable_kubectl_error(output: str) -> bool:
-    return any(phrase in output.lower() for phrase in (
-        "tls handshake timeout",
-        "connection refused",
-        "no such host",
-        "error when retrieving current configuration",
-        "i/o timeout",
-        "context deadline exceeded",
-        "unable to connect to the server",
-        "server was unable to respond",
-        "eof",
-        "connection reset by peer",
-        "tls: first record does not look like a tls handshake",
-        "dial tcp",
-        "connect:",
-    ))
-
-
 def _now() -> str:
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
@@ -125,7 +107,23 @@ def deploy_application(application: dict[str, Any]) -> tuple[bool, str]:
             return True, output
 
         last_output = output
-        if _is_retryable_kubectl_error(output) and attempt < max_retries:
+        # Detect any network/server-side error that should be retried
+        is_retryable = any(phrase in output.lower() for phrase in [
+            "tls handshake timeout",
+            "connection refused",
+            "no such host",
+            "error when retrieving current configuration",
+            "i/o timeout",
+            "context deadline exceeded",
+            "unable to connect to the server",
+            "server was unable to respond",
+            "eof",
+            "connection reset by peer",
+            "tls: first record does not look like a tls handshake",
+            "dial tcp",
+            "connect:",
+        ])
+        if is_retryable and attempt < max_retries:
             wait = min(attempt * 10, 30)  # 10s, 20s, 30s, 30s
             time.sleep(wait)
             continue
@@ -151,17 +149,10 @@ def ensure_application_namespace(application: dict[str, Any]) -> tuple[bool, str
             },
         },
     })
-    max_retries = 5
-    for attempt in range(1, max_retries + 1):
-        success, output = run_kubectl(
-            ["apply", "--validate=false", "-f", "-"], timeout=45, stdin=manifest
-        )
-        if success:
-            return True, "namespace applied"
-        if not _is_retryable_kubectl_error(output) or attempt == max_retries:
-            return False, output
-        time.sleep(min(attempt * 10, 30))
-    return False, "Namespace apply failed without a kubectl error message."
+    success, output = run_kubectl(
+        ["apply", "--validate=false", "-f", "-"], timeout=45, stdin=manifest
+    )
+    return success, "namespace applied" if success else output
 
 
 def ensure_registry_pull_secret(
@@ -326,7 +317,8 @@ def verify_application(
                 errors.append(f"{name}: kubectl trả về Pod JSON không hợp lệ.")
 
         requires_service = service.get(
-            "requires_service", service.get("workload_type", "web") == "web"
+            "requires_service",
+            service.get("workload_type", "web") in {"web", "internal"},
         )
         if requires_service:
             svc_ok, svc_output = run_kubectl(
@@ -509,7 +501,8 @@ def delete_application_workloads(application: dict[str, Any]) -> tuple[bool, str
     # deletion is safe in the shared project namespace and leaves quota/policy
     # objects (which carry only platform/project-id) untouched.
     for resource in (
-        "statefulset", "job", "configmap", "secret", "ingress"
+        "statefulset", "job", "configmap", "secret", "ingress",
+        "middlewares.traefik.io",
     ):
         _run_kubectl_with_retry(
             ["delete", resource, "-n", namespace, "-l", app_selector,
@@ -799,6 +792,11 @@ def _get_node_ip() -> str:
 def discover_application_url(application: dict[str, Any]) -> str:
     namespace = application["namespace"]
     for service in application.get("services", []):
+        ingress_config = service.get("ingress")
+        if isinstance(ingress_config, dict) and ingress_config.get("host"):
+            scheme = "https" if ingress_config.get("tls") else "http"
+            path = str(ingress_config.get("path", "/"))
+            return f"{scheme}://{ingress_config['host']}{path}"
         service_name = f"{application['id']}-{service['name']}"
         success, output = run_kubectl(["get", "svc", service_name, "-n", namespace, "-o", "json"], timeout=20)
         if not success:

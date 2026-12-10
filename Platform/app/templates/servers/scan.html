@@ -36,7 +36,7 @@
 {% if servers %}
 <div class="card soft-card">
   <div class="card-body">
-    <h6>Tìm thấy {{ servers|length }} server</h6>
+    <h6>Tìm thấy {{ servers|length }} máy chủ</h6>
     <form method="POST">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <input type="hidden" name="subnet" value="{{ subnet }}">
@@ -51,8 +51,8 @@
             <th><input type="checkbox" id="select-all" onchange="document.querySelectorAll('.ip-check').forEach(c=>c.checked=this.checked)"></th>
             <th>Hostname</th>
             <th>IP</th>
-            <th>Role</th>
-            <th>User</th>
+            <th>Vai trò</th>
+            <th>Người dùng</th>
           </tr>
         </thead>
         <tbody>

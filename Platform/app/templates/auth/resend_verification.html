@@ -8,12 +8,10 @@
   <link href="{{ url_for('static', filename='css/app.css') }}" rel="stylesheet">
 </head>
 <body class="auth-page">
+{% include '_flash_toasts.html' %}
 <main class="container auth-container py-5">
   <div class="card shadow-sm"><div class="card-body p-4">
     <h1 class="h4 mb-3">Gửi lại email xác minh</h1>
-    {% with messages = get_flashed_messages(with_categories=true) %}
-      {% for category, message in messages %}<div class="alert alert-{{ category }}">{{ message }}</div>{% endfor %}
-    {% endwith %}
     <form method="post">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <div class="mb-3">

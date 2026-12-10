@@ -1,0 +1,34 @@
+{% extends 'base.html' %}{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-4">
+  <div>
+    <h1 class="mb-1">Sửa cấu hình dịch vụ</h1>
+    <p class="text-muted mb-0">{{ app.name }} / <strong>{{ service.name }}</strong></p>
+  </div>
+  <a class="btn btn-outline-secondary" href="{{ url_for('ui.application_detail', application_id=app.id) }}#services">Quay lại ứng dụng</a>
+</div>
+<div class="alert alert-info">Cấu hình được lưu trước. Sau đó bấm <strong>Triển khai / Áp dụng</strong> ở trang ứng dụng để đồng bộ lên Kubernetes.</div>
+<form method="post" class="card soft-card">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <div class="card-body p-4">
+    <h5>Cổng và tài nguyên</h5>
+    <div class="row g-3 mb-4">
+      <div class="col-md-4"><label class="form-label" for="container_port">Cổng container</label><input class="form-control" id="container_port" name="container_port" type="number" min="1" max="65535" value="{{ service.container_port }}" required><div class="form-text">Service và probe sẽ dùng cổng này.</div></div>
+      <div class="col-md-4"><label class="form-label" for="cpu_request">CPU request</label><input class="form-control" id="cpu_request" name="cpu_request" value="{{ service.get('cpu_request', '100m') }}" required placeholder="100m"></div>
+      <div class="col-md-4"><label class="form-label" for="cpu_limit">CPU limit</label><input class="form-control" id="cpu_limit" name="cpu_limit" value="{{ service.get('cpu_limit', '500m') }}" required placeholder="500m"></div>
+      <div class="col-md-4"><label class="form-label" for="memory_request">RAM request</label><input class="form-control" id="memory_request" name="memory_request" value="{{ service.get('memory_request', '128Mi') }}" required placeholder="128Mi"></div>
+      <div class="col-md-4"><label class="form-label" for="memory_limit">RAM limit</label><input class="form-control" id="memory_limit" name="memory_limit" value="{{ service.get('memory_limit', '512Mi') }}" required placeholder="512Mi"></div>
+    </div>
+    <h5>Kiểm tra sức khỏe</h5>
+    {% set probe_mode = service.get('probe_mode', 'tcp' if service.get('workload_type', 'web') in ['web', 'internal'] else 'off') %}
+    <div class="row g-3 mb-4">
+      <div class="col-md-4"><label class="form-label" for="probe_mode">Kiểu probe</label><select class="form-select" name="probe_mode" id="probe_mode"><option value="off" {{ 'selected' if probe_mode == 'off' }}>Tắt</option><option value="tcp" {{ 'selected' if probe_mode == 'tcp' }}>TCP</option><option value="http" {{ 'selected' if probe_mode == 'http' }}>HTTP</option></select></div>
+      <div class="col-md-8"><label class="form-label" for="health_path">Đường dẫn HTTP health check</label><input class="form-control" id="health_path" name="health_path" value="{{ service.get('health_path', '/') }}" placeholder="/health"><div class="form-text">Chỉ dùng khi chọn HTTP; endpoint phải trả trạng thái thành công.</div></div>
+    </div>
+    <h5>Biến môi trường thường</h5>
+    <label class="form-label" for="env">Mỗi dòng một cặp KEY=VALUE</label>
+    <textarea class="form-control font-monospace" id="env" name="env" rows="7" placeholder="APP_ENV=production">{{ env_text }}</textarea>
+    <div class="form-text">Biến có tên nhạy cảm không hiển thị ở đây. Hệ thống che giá trị inline đã lưu; hãy chuyển mật khẩu, token và khóa sang mục Secret trước khi triển khai lại.</div>
+    <div class="d-flex gap-2 mt-4"><button class="btn btn-primary" type="submit">Lưu cấu hình</button><a class="btn btn-outline-secondary" href="{{ url_for('ui.application_detail', application_id=app.id) }}#services">Hủy</a></div>
+  </div>
+</form>
+{% endblock %}

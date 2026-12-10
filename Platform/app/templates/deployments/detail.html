@@ -1,80 +1,56 @@
 {% extends 'base.html' %}{% block content %}
-<h1>Deployment Management</h1>
-<p class="text-muted">Theo dõi application và mở trang quản lý rollout thực tế.</p>
+<h1>Quản lý triển khai</h1>
+<p class="text-muted">Giao diện quản lý rollout, replicas, endpoint và trạng thái pod.</p>
 <div class="row g-4">
   <div class="col-lg-8">
     <div class="card soft-card">
       <div class="card-body p-4">
-        <h4>Applications &amp; deployments</h4>
-        <div class="table-responsive">
-        <table class="table align-middle">
+        <h4>Deployments</h4>
+        <table class="table">
           <thead>
             <tr>
-              <th>Application</th>
-              <th>Status</th>
-              <th>Desired replicas</th>
-              <th>Current deployment</th>
-              <th>Actions</th>
+              <th>App</th>
+              <th>Trạng thái</th>
+              <th>Bản sao</th>
+              <th>Điểm truy cập</th>
+              <th>Thao tác</th>
             </tr>
           </thead>
           <tbody>
             {% for app in applications %}
             <tr>
-              <td><a href="{{ url_for('ui.application_detail', application_id=app.id) }}">{{ app.name }}</a></td>
+              <td>{{ app.name }}</td>
+              <td>{{ app.status }}</td>
+              <td>{{ app.services | sum(attribute='replicas') }}</td>
               <td>
-                {% set status = app.status or 'Unknown' %}
-                <span class="badge text-bg-{{ 'success' if status in ['Running', 'Deployed'] else ('danger' if 'Failed' in status else 'secondary') }}">{{ status }}</span>
-              </td>
-              <td>
-                {% for service in app.services %}
-                <div>{{ service.name }}: {{ service.replicas|default('-', true) }}</div>
-                {% else %}-{% endfor %}
-              </td>
-              <td>
-                {% if app.current_deployment_id %}
-                <code>{{ app.current_deployment_id }}</code>
+                {% if app.url %}
+                <a href="{{ app.url }}" target="_blank" rel="noopener">{{ app.url }}</a>
                 {% else %}
-                <span class="text-muted">Chưa có deployment</span>
+                <span class="text-muted">-</span>
                 {% endif %}
               </td>
               <td>
-                <div class="d-flex flex-wrap gap-1">
-                  <a class="btn btn-sm btn-outline-primary" href="{{ url_for('ui.application_detail', application_id=app.id) }}#services">Scale</a>
-                  <a class="btn btn-sm btn-outline-warning" href="{{ url_for('ui.application_detail', application_id=app.id) }}#overview">Quản lý</a>
-                  <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('ui.application_detail', application_id=app.id) }}#deployments">Rollback</a>
-                  <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('ui.application_logs', application_id=app.id) }}">Logs</a>
-                </div>
+                <a class="btn btn-sm btn-outline-primary" href="{{ url_for('ui.application_detail', application_id=app.id) }}#services">Scale</a>
+                <a class="btn btn-sm btn-outline-warning" href="{{ url_for('ui.application_detail', application_id=app.id) }}#overview">Quản lý</a>
+                <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('ui.application_deployment_history', application_id=app.id) }}">Rollback</a>
               </td>
             </tr>
-            {% else %}
-            <tr><td colspan="5" class="text-muted">Chưa có application trong project này.</td></tr>
             {% endfor %}
           </tbody>
         </table>
-        </div>
       </div>
     </div>
   </div>
   <div class="col-lg-4">
     <div class="card soft-card">
       <div class="card-body p-4">
-        <h4>Rollout status</h4>
-        {% for app in applications %}
-        <div class="border rounded p-3 mb-2">
-          <div class="d-flex justify-content-between gap-2">
-            <strong>{{ app.name }}</strong>
-            <span>{{ app.status or 'Unknown' }}</span>
-          </div>
-          <div class="small text-muted mt-2">Last deployed: {{ app.last_deployed_at or '-' }}</div>
-          <div class="small text-muted">Commit: <code>{{ app.current_commit_sha or '-' }}</code></div>
-          {% if not app.current_deployment_id %}
-          <div class="small text-muted mt-1">Chưa có deployment versioned được xác minh.</div>
-          {% endif %}
-          <a class="btn btn-sm btn-outline-primary mt-2" href="{{ url_for('ui.application_detail', application_id=app.id) }}#monitoring">Runtime details</a>
-        </div>
-        {% else %}
-        <p class="text-muted mb-0">Chưa có rollout để theo dõi.</p>
-        {% endfor %}
+        <h4>Trạng thái rollout</h4>
+        <pre class="bg-light p-3 rounded">deployment/student-portal
+  image: ghcr.io/team/student:1.2.0
+  ready: 4/4
+  revision: 12
+  strategy: RollingUpdate</pre>
+        <a href="{{ url_for('ui.deployment_logs') }}" class="btn btn-outline-primary w-100">Xem logs</a>
       </div>
     </div>
   </div>

@@ -109,19 +109,22 @@ def get_prometheus_app_metrics(applications: list[dict[str, Any]]) -> list[dict[
     result: list[dict[str, Any]] = []
     for app in applications:
         namespace = app.get("namespace", "")
-        ready_result = client.pod_ready_count(namespace)
-        restart_result = client.pod_restarts_total(namespace)
-        cpu_result = client.pod_cpu_millicores(namespace)
-        memory_result = client.pod_memory_bytes(namespace)
-        desired_replicas, ready_replicas = client.deployment_replicas(namespace)
-        hpas = client.hpa_replicas(namespace)
+        app_id = str(app.get("id", ""))
+        ready_result = client.pod_ready_count(namespace, app_id)
+        restart_result = client.pod_restarts_total(namespace, app_id)
+        cpu_result = client.pod_cpu_millicores(namespace, app_id)
+        memory_result = client.pod_memory_bytes(namespace, app_id)
+        desired_replicas, ready_replicas = client.deployment_replicas(
+            namespace, app_id
+        )
+        hpas = client.hpa_replicas(namespace, app_id)
 
         total = sum(int(float(r.get("value", [None, 0])[1])) for r in ready_result)
         ready = total  # pod_ready_count already filters for ready=true
         restarts = sum(int(float(r.get("value", [None, 0])[1])) for r in restart_result)
 
         # also get total pod count
-        total_pods_raw = client.total_pods(namespace)
+        total_pods_raw = client.total_pods(namespace, app_id)
         actual_total = total_pods_raw if total_pods_raw > 0 else total
         cpu_by_pod = {
             r.get("metric", {}).get("pod", ""): float(r.get("value", [None, 0])[1])
@@ -139,6 +142,7 @@ def get_prometheus_app_metrics(applications: list[dict[str, Any]]) -> list[dict[
 
         result.append({
             "app_id": app["id"],
+            "app_name": app.get("name") or app["id"],
             "namespace": namespace,
             "total_pods": actual_total,
             "ready_pods": ready,
@@ -210,13 +214,14 @@ def check_thresholds(
 
     for app in app_metrics:
         app_id = app.get("app_id", "")
+        app_name = app.get("app_name") or app_id
         namespace = app.get("namespace", "")
         total = app.get("total_pods", 0)
         ready = app.get("ready_pods", 0)
         if total > 0 and ready == 0:
             alerts.append(_alert(
                 "APPLICATION_NO_READY_REPLICA", "CRITICAL",
-                f"Application {namespace} không còn ready replica.",
+                f"Application {app_name} không còn ready replica.",
                 target=app_id, application_id=app_id, namespace=namespace,
             ))
         restarts = app.get("restarts", 0)
@@ -224,7 +229,7 @@ def check_thresholds(
         if restarts > thresholds["restart_count"] or crashloop:
             alerts.append(_alert(
                 "POD_RESTART_OR_CRASHLOOP", "WARNING",
-                f"Application {namespace}: {restarts} pod restart(s)"
+                f"Application {app_name}: {restarts} pod restart(s)"
                 + ("; phát hiện CrashLoopBackOff." if crashloop else "."),
                 target=app_id, application_id=app_id, namespace=namespace,
             ))

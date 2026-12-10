@@ -1,32 +1,38 @@
 {% extends 'base.html' %}{% block content %}
 <div class="d-flex justify-content-between align-items-start mb-4">
   <div>
-    <h1>Job Logs</h1>
+    <h1>Nhật ký tác vụ</h1>
     <p class="text-muted mb-0">Lịch sử job thật từ SSH, Ansible, K3s, Kubectl và CI/CD pipeline.</p>
   </div>
-  <span class="badge text-bg-light">{{ jobs|length }} job(s)</span>
+  <span class="badge text-bg-light">{{ total }} tác vụ</span>
 </div>
+{% set filter_endpoint = 'ui.jobs' %}
+{% set show_application = true %}
+{% set show_job_type = true %}
+{% set status_options = [('Success', 'Thành công'), ('Failed', 'Thất bại'), ('Running', 'Đang chạy'), ('Queued', 'Đang chờ'), ('Interrupted', 'Bị gián đoạn'), ('DevelopmentFallback', 'Dự phòng thử nghiệm')] %}
+{% include '_activity_filter_form.html' %}
 
 {% if not jobs %}
-<div class="alert alert-info">Chưa có job nào. Hãy chạy Test SSH, Test Ansible, Install K3s, Deploy hoặc Pipeline để hệ thống ghi log.</div>
+<div class="alert alert-info">Không có tác vụ phù hợp với bộ lọc.</div>
 {% else %}
 <div class="row g-4">
   <div class="col-lg-4">
     <div class="card soft-card">
       <div class="card-body p-3">
-        <div class="list-group list-group-flush" data-log-pager data-page-size="20">
+        <div class="list-group list-group-flush">
           {% for job in jobs %}
-          <a data-log-entry{% if loop.index > 20 %} hidden{% endif %} class="list-group-item list-group-item-action {% if selected_job and selected_job.id == job.id %}active{% endif %}" href="{{ url_for('ui.jobs', job=job.id) }}">
+          <a class="list-group-item list-group-item-action {% if selected_job and selected_job.id == job.id %}active{% endif %}" href="{{ url_for('ui.jobs', **dict(filters, job=job.id, page=page)) }}">
             <div class="d-flex justify-content-between gap-2">
               <strong class="small">{{ job.title }}</strong>
-              <span class="badge text-bg-{{ 'success' if job.status == 'Success' else ('danger' if job.status == 'Failed' else 'info') }}">{{ job.status }}</span>
+              <span class="badge text-bg-{{ 'success' if job.status == 'Success' else ('danger' if job.status == 'Failed' else 'info') }}">{{ {'Success': 'Thành công', 'Failed': 'Thất bại', 'Running': 'Đang chạy', 'Queued': 'Đang chờ', 'Interrupted': 'Bị gián đoạn'}.get(job.status, job.status) }}</span>
             </div>
             <div class="small {% if selected_job and selected_job.id == job.id %}text-white-50{% else %}text-muted{% endif %}">
-              {{ job.type }} · {{ job.target or '-' }} · {{ job.created_at }}
+              {{ job.project_name }} · {{ job.type }} · {{ job.target or '-' }} · {{ job.created_at }}
             </div>
           </a>
           {% endfor %}
         </div>
+        {% include '_activity_pagination.html' %}
       </div>
     </div>
   </div>
@@ -39,13 +45,13 @@
             <h4 class="mb-1">{{ selected_job.title }}</h4>
             <p class="text-muted mb-0">{{ selected_job.id }} · {{ selected_job.actor }} · {{ selected_job.created_at }}</p>
           </div>
-          <span class="badge text-bg-{{ 'success' if selected_job.status == 'Success' else ('danger' if selected_job.status == 'Failed' else 'info') }}">{{ selected_job.status }}</span>
+          <span class="badge text-bg-{{ 'success' if selected_job.status == 'Success' else ('danger' if selected_job.status == 'Failed' else 'info') }}">{{ {'Success': 'Thành công', 'Failed': 'Thất bại', 'Running': 'Đang chạy', 'Queued': 'Đang chờ', 'Interrupted': 'Bị gián đoạn'}.get(selected_job.status, selected_job.status) }}</span>
         </div>
 
         {% if selected_job.steps %}
         <div class="table-responsive mb-3">
           <table class="table table-sm align-middle">
-            <thead><tr><th>Step</th><th>Status</th><th>Message</th><th>Time</th></tr></thead>
+            <thead><tr><th>Bước</th><th>Trạng thái</th><th>Thông báo</th><th>Thời gian</th></tr></thead>
             <tbody>
               {% for step in selected_job.steps %}
               <tr>

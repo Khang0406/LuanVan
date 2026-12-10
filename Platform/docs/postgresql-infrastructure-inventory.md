@@ -37,6 +37,20 @@ kubectl local   --TLS---> master management_ip
 Máy VirtualBox/LAN không cần hai mạng riêng: để trống Internal IP thì hệ thống
 dùng Management IP cho cả hai mục đích.
 
+### External IP thay đổi sau khi bật lại VM Google Cloud
+
+K3s dùng Internal IP trong VPC nên node có thể tự kết nối lại cụm dù External IP
+đã đổi. Nền tảng dùng External IP đã lưu trong PostgreSQL để SSH và Ansible.
+Vào **Máy chủ → chọn VM → Cập nhật External IP**, nhập địa chỉ mới rồi chạy lại
+**Test SSH** và **Test Ansible**. Thao tác này giữ nguyên ID máy, Internal IP và
+liên kết cụm; không cài lại K3s. Inventory Ansible cho từng máy được sinh lại
+từ địa chỉ mới khi chạy test.
+
+Nếu External IP của master đổi, kubeconfig trên máy chạy Platform và DNS/URL
+Ingress đang trỏ đến IP cũ cũng cần được cập nhật riêng. Để tránh phải làm lại
+sau mỗi lần bật VM, hãy gán static external IP cho các VM cần truy cập từ ngoài
+VPC.
+
 ## Migration dữ liệu legacy
 
 ```bash

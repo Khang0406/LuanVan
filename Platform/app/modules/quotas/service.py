@@ -7,6 +7,7 @@ from typing import Any, Iterable, Mapping
 
 from app.db import db
 from app.models import Project
+from app.modules.projects.service import lock_active_project
 from app.modules.subscriptions.service import (
     LIMIT_FIELDS,
     assign_initial_subscription,
@@ -361,17 +362,7 @@ def build_quota_dashboard(
 
 
 def _locked_project(project_id: int) -> Project:
-    # Quota mutations must serialize on the project row, but application
-    # persistence uses a separate delivery-store connection whose project_id
-    # foreign key needs a KEY SHARE lock on the same row. PostgreSQL FOR UPDATE
-    # conflicts with that FK check and causes a self-deadlock. FOR NO KEY UPDATE
-    # still conflicts with another quota writer while remaining compatible
-    # with the FK's KEY SHARE lock.
-    project = (
-        Project.query.filter_by(id=project_id, status=Project.STATUS_ACTIVE)
-        .with_for_update(key_share=True)
-        .first()
-    )
+    project = lock_active_project(project_id)
     if project is None:
         raise QuotaConfigurationError("Project không tồn tại hoặc đã bị vô hiệu hóa.")
     if project.subscription is None:
@@ -437,6 +428,35 @@ def validate_deployment(application: Mapping[str, Any]) -> dict[str, Any] | None
         "used": used,
         "requested": requested,
         "projected": dict(used),
+        "limits": subscription_limits(project.subscription),
+    }
+
+
+def validate_application_replacement(
+    current_application: Mapping[str, Any], proposed_application: Mapping[str, Any]
+) -> dict[str, Any] | None:
+    """Validate an in-place application configuration change under project lock."""
+    try:
+        project_id = int(current_application.get("project_id"))
+    except (TypeError, ValueError):
+        return None
+    project = _locked_project(project_id)
+    used = calculate_project_usage(project.id)
+    current = calculate_application_usage(current_application)
+    proposed = calculate_application_usage(proposed_application)
+    projected = {
+        key: used[key] - current[key] + proposed[key]
+        for key in USAGE_FIELDS
+    }
+    requested = {
+        key: max(0, proposed[key] - current[key])
+        for key in USAGE_FIELDS
+    }
+    _raise_first_exceeded(project, used, requested, projected)
+    return {
+        "used": used,
+        "requested": requested,
+        "projected": projected,
         "limits": subscription_limits(project.subscription),
     }
 

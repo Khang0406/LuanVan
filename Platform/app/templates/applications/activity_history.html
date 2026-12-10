@@ -1,0 +1,24 @@
+{% extends 'base.html' %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-4">
+  <div><h1>Nhật ký hoạt động — {{ app.name }}</h1><p class="text-muted mb-0">Các sự kiện đã ghi cho ứng dụng này.</p></div>
+  <a class="btn btn-outline-secondary" href="{{ url_for('ui.application_detail', application_id=app.id) }}">Quay lại ứng dụng</a>
+</div>
+<form class="card soft-card mb-4" method="get"><div class="card-body"><div class="row g-2 align-items-end">
+  <div class="col-md-4"><label class="form-label" for="activity-type">Loại sự kiện</label><select class="form-select" id="activity-type" name="type"><option value="">Tất cả</option>{% for value in event_types %}<option value="{{ value }}" {{ 'selected' if event_type == value else '' }}>{{ value }}</option>{% endfor %}</select></div>
+  <div class="col-md-4"><label class="form-label" for="activity-status">Trạng thái</label><select class="form-select" id="activity-status" name="status"><option value="">Tất cả</option>{% for value in statuses %}<option value="{{ value }}" {{ 'selected' if status == value else '' }}>{{ {'Done': 'Thành công', 'Failed': 'Thất bại', 'Warning': 'Cảnh báo', 'Pending': 'Đang chờ', 'Planned': 'Đã lên kế hoạch'}.get(value, value) }}</option>{% endfor %}</select></div>
+  <div class="col-md-4 d-flex gap-2"><button class="btn btn-primary" type="submit">Lọc</button><a class="btn btn-outline-secondary" href="{{ url_for('ui.application_activity_history', application_id=app.id) }}">Xóa lọc</a></div>
+</div></div></form>
+<div class="card soft-card"><div class="card-body p-4"><div class="d-grid gap-3">
+  {% for log in logs %}
+    {% set color = 'success' if log.status == 'Done' else 'danger' if log.status == 'Failed' else 'warning' if log.status == 'Warning' else 'secondary' %}
+    <div class="border-start border-3 border-{{ color }} ps-3 py-1">
+      <div class="d-flex justify-content-between"><strong>{{ log.type }}</strong><span class="badge text-bg-{{ color }}">{{ {'Done': 'Thành công', 'Failed': 'Thất bại', 'Warning': 'Cảnh báo', 'Pending': 'Đang chờ', 'Planned': 'Đã lên kế hoạch'}.get(log.status, log.status) }}</span></div>
+      <div class="text-muted small">{{ log.time }}</div><div class="small" style="white-space:pre-wrap;word-break:break-word">{{ log.message }}</div>
+    </div>
+  {% else %}<p class="text-muted mb-0">Chưa có hoạt động phù hợp với bộ lọc.</p>{% endfor %}
+</div><div class="d-flex justify-content-between align-items-center mt-4">
+  <span class="small text-muted">{{ total }} sự kiện · Trang {{ page }}/{{ pages }}</span>
+  <div class="d-flex gap-2"><a class="btn btn-outline-secondary btn-sm {{ 'disabled' if page <= 1 else '' }}" href="{{ url_for('ui.application_activity_history', application_id=app.id, type=event_type, status=status, page=page-1) if page > 1 else '#' }}">Mới hơn</a><a class="btn btn-outline-primary btn-sm {{ 'disabled' if page >= pages else '' }}" href="{{ url_for('ui.application_activity_history', application_id=app.id, type=event_type, status=status, page=page+1) if page < pages else '#' }}">Cũ hơn</a></div>
+</div></div></div>
+{% endblock %}

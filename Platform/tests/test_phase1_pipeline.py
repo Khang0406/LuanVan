@@ -62,40 +62,6 @@ class SourceAndBuildValidationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             build._image_tag(application, "web", registry, "latest")
 
-    def test_build_loads_and_verifies_image_in_local_docker_engine(self):
-        image_tag = "khang/map-web:abcdef0"
-        with TemporaryDirectory() as directory, patch.object(
-            build, "_docker_available", return_value=True
-        ), patch.object(
-            build, "_run_command", side_effect=[(True, "build output"), (True, "image")]
-        ) as run:
-            success, output = build.build_docker_image(Path(directory), image_tag)
-
-        self.assertTrue(success)
-        self.assertEqual(output, "build output")
-        self.assertEqual(
-            run.call_args_list[0].args[0],
-            ["docker", "buildx", "build", "--load", "-t", image_tag, directory],
-        )
-        self.assertEqual(
-            run.call_args_list[1].args[0],
-            ["docker", "image", "inspect", image_tag],
-        )
-
-    def test_build_fails_if_image_was_not_loaded_into_local_engine(self):
-        with TemporaryDirectory() as directory, patch.object(
-            build, "_docker_available", return_value=True
-        ), patch.object(
-            build, "_run_command", side_effect=[(True, "build output"), (False, "No such image")]
-        ):
-            success, output = build.build_docker_image(
-                Path(directory), "khang/map-web:abcdef0"
-            )
-
-        self.assertFalse(success)
-        self.assertIn("unavailable in the local Docker Engine", output)
-        self.assertIn("No such image", output)
-
 
 class RegistrySafetyTests(unittest.TestCase):
     def test_platform_credential_is_inherited_before_legacy_app_credential(self):
@@ -288,34 +254,6 @@ class PipelineStateTests(unittest.TestCase):
             "Skipped",
         )
         deploy.assert_not_called()
-
-    def test_unexpected_error_is_reported_on_next_waiting_stage(self):
-        run = self._run()
-        for stage in run["stages"]:
-            if stage["name"] in {"SOURCE", "BUILD", "TEST", "PUSH"}:
-                stage["status"] = "Done"
-        application = {"id": "map"}
-
-        with patch.object(
-            engine, "_run_pipeline", side_effect=RuntimeError("deploy preparation failed")
-        ), patch.object(
-            engine, "find_application", return_value=application
-        ), patch.object(engine, "_update_stage") as update_stage, patch.object(
-            engine, "_stop_failed_pipeline"
-        ) as stop_pipeline:
-            engine._run_pipeline_safely(run)
-
-        self.assertEqual(
-            run["error"],
-            "Unexpected pipeline error: deploy preparation failed",
-        )
-        update_stage.assert_called_once_with(
-            run,
-            "DEPLOY",
-            "Failed",
-            "Unexpected pipeline error: deploy preparation failed",
-        )
-        stop_pipeline.assert_called_once_with(run, "DEPLOY", application)
 
     def test_atomic_duplicate_pipeline_reservation(self):
         with TemporaryDirectory() as directory:

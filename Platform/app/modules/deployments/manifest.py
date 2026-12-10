@@ -23,6 +23,35 @@ def _validate_resource_quantity(value: str, field: str) -> str:
 
 
 def _build_probes(service: dict[str, Any]) -> str:
+    if not any(service.get(name) for name in ("startupProbe", "readinessProbe", "livenessProbe")):
+        workload_type = service.get("workload_type", "web")
+        mode = service.get(
+            "probe_mode",
+            "tcp" if workload_type in {"web", "internal"} else "off",
+        )
+        if mode in {"tcp", "http"}:
+            port = int(service.get("container_port", 80))
+            action = (
+                {"type": "httpGet", "path": service.get("health_path", "/"), "port": port}
+                if mode == "http"
+                else {"type": "tcpSocket", "port": port}
+            )
+            service = {
+                **service,
+                "startupProbe": {
+                    **action, "periodSeconds": 3, "timeoutSeconds": 2,
+                    "failureThreshold": 40,
+                },
+                "readinessProbe": {
+                    **action, "periodSeconds": 5, "timeoutSeconds": 2,
+                    "failureThreshold": 6,
+                },
+                "livenessProbe": {
+                    **action, "initialDelaySeconds": 15,
+                    "periodSeconds": 10, "timeoutSeconds": 2,
+                    "failureThreshold": 3,
+                },
+            }
     probes_yaml = ""
 
     for probe_type in ("startupProbe", "readinessProbe", "livenessProbe"):
@@ -720,7 +749,7 @@ spec:
         if effective_type == "NodePort" and node_port:
             node_port_yaml = f"\n      nodePort: {node_port}"
 
-        if workload_type == "web":
+        if workload_type in {"web", "internal"}:
             documents.append(
                 f"""apiVersion: v1
 kind: Service
@@ -773,13 +802,20 @@ spec:
 
         # Ingress for public web/API services
         ingress = service.get("ingress")
-        if ingress and isinstance(ingress, dict) and is_public:
+        if (
+            workload_type == "web"
+            and ingress
+            and isinstance(ingress, dict)
+            and is_public
+        ):
             ingress_host = ingress.get("host", "")
             ingress_path = ingress.get("path", "/")
             ingress_tls = ingress.get("tls", False)
+            cluster_issuer = ingress.get("cluster_issuer", "letsencrypt-prod")
             tls_yaml = ""
             if ingress_tls:
-                tls_secret = ingress.get("tls_secret", f"{application['id']}-tls")
+                tls_secret = ingress.get("tls_secret", f"{app_name}-tls")
+                redirect_middleware = f"{app_name}-redirect-https"
                 tls_yaml = f"""
   tls:
     - hosts:
@@ -787,6 +823,32 @@ spec:
       secretName: {tls_secret}"""
 
             path_type = ingress.get("path_type", "Prefix")
+            annotations = (
+                "\n  annotations:\n"
+                "    traefik.ingress.kubernetes.io/router.entrypoints: web,websecure\n"
+                f"    traefik.ingress.kubernetes.io/router.middlewares: {namespace}-{redirect_middleware}@kubernetescrd\n"
+                f"    cert-manager.io/cluster-issuer: {cluster_issuer}"
+                if ingress_tls
+                else "\n  annotations:\n"
+                "    traefik.ingress.kubernetes.io/router.entrypoints: web"
+            )
+            if ingress_tls:
+                documents.append(
+                    f"""apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: {redirect_middleware}
+  namespace: {namespace}
+  labels:
+    app.kubernetes.io/name: {app_name}
+    app.kubernetes.io/part-of: {application["id"]}
+    managed-by: luanvan-platform
+spec:
+  redirectScheme:
+    scheme: https
+    permanent: true
+"""
+                )
             documents.append(
                 f"""apiVersion: networking.k8s.io/v1
 kind: Ingress
@@ -796,8 +858,9 @@ metadata:
   labels:
     app.kubernetes.io/name: {app_name}
     app.kubernetes.io/part-of: {application["id"]}
-    managed-by: luanvan-platform
+    managed-by: luanvan-platform{annotations}
 spec:{tls_yaml}
+  ingressClassName: traefik
   rules:
     - host: {ingress_host}
       http:

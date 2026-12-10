@@ -1,0 +1,16 @@
+{% with messages = get_flashed_messages(with_categories=true) %}
+  {% if messages %}
+  <div class="flash-toast-stack" aria-live="polite">
+    {% for category, message in messages %}
+    <div class="flash-toast flash-toast-{{ category }}" role="{{ 'alert' if category == 'danger' else 'status' }}" aria-atomic="true" data-auto-dismiss="{{ 'true' if category == 'success' else 'false' }}">
+      <div class="flash-toast-header">
+        <strong>{{ {'success': 'Thành công', 'danger': 'Không thành công', 'warning': 'Lưu ý', 'info': 'Thông tin'}.get(category, 'Thông báo') }}</strong>
+        <button type="button" class="flash-toast-close" data-flash-close aria-label="Đóng">&times;</button>
+      </div>
+      <div class="flash-toast-body">{{ message }}</div>
+    </div>
+    {% endfor %}
+  </div>
+  <script src="{{ url_for('static', filename='js/flash-toasts.js') }}" defer></script>
+  {% endif %}
+{% endwith %}

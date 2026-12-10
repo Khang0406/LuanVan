@@ -17,16 +17,6 @@
   </div>
 </div>
 
-{% with messages = get_flashed_messages(with_categories=true) %}
-  {% if messages %}
-    <div class="mb-3">
-      {% for category, message in messages %}
-        <div class="alert alert-{{ category }} mb-2" style="white-space: pre-wrap;">{{ message }}</div>
-      {% endfor %}
-    </div>
-  {% endif %}
-{% endwith %}
-
 <div class="row g-4 align-items-start">
   <div class="col-lg-5">
     <div class="card soft-card">
@@ -47,6 +37,16 @@
           <div><strong>RAM:</strong> {{ server.get('ram', '-') }}</div>
           <div><strong>Kiểm tra lần cuối:</strong> {{ server.last_check or '-' }}</div>
         </div>
+
+        <hr>
+
+        <h6 class="mb-2">Cập nhật External IP sau khi bật lại máy ảo</h6>
+        <form method="post" action="{{ url_for('ui.server_management_ip_update', server_id=server.id) }}" class="row g-2 align-items-end mb-3">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <div class="col-sm-8"><label class="form-label small" for="management-ip">IP dùng để SSH</label><input class="form-control form-control-sm" id="management-ip" name="management_ip" value="{{ server.ip }}" inputmode="decimal" required></div>
+          <div class="col-sm-4"><button class="btn btn-outline-primary btn-sm w-100" type="submit">Cập nhật IP</button></div>
+        </form>
+        <p class="form-text">Chỉ đổi địa chỉ kết nối từ Platform. Internal IP, dữ liệu cụm và node K3s vẫn giữ nguyên.</p>
 
         <hr>
 

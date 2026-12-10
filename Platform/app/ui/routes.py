@@ -3,8 +3,10 @@ from typing import Any
 
 from flask import Blueprint, abort, current_app, flash, jsonify, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
+from werkzeug.exceptions import HTTPException
 
 from app.modules.applications.service import (
+    add_activity,
     build_pipeline_steps,
     create_application,
     delete_application,
@@ -14,7 +16,13 @@ from app.modules.applications.service import (
     save_application,
     summarize_runtime,
 )
-from app.modules.clusters.service import build_cluster_inventory, install_kubernetes, load_clusters
+from app.modules.applications.configuration import editable_env, update_service_configuration
+from app.modules.clusters.service import (
+    build_cluster_inventory,
+    install_kubernetes,
+    load_clusters,
+    uninstall_kubernetes,
+)
 from app.modules.deployments.kubectl import (
     delete_application_workloads,
     deploy_application,
@@ -42,6 +50,7 @@ from app.modules.servers.service import (
     test_multiple_servers,
     test_ssh,
     test_sudo_nopasswd,
+    update_server_management_ip,
 )
 
 from app.modules.pipeline.engine import (
@@ -84,10 +93,12 @@ from app.modules.authorization.service import (
     SERVICE_SCALE,
     has_permission,
 )
-from app.modules.projects.service import get_active_project
+from app.modules.projects.service import get_active_project, list_accessible_projects
 from app.modules.quotas.service import (
     QuotaConfigurationError,
     QuotaExceeded,
+    validate_application_replacement,
+    build_quota_dashboard,
     validate_scale,
 )
 from app.modules.audit.service import load_audit_logs, record_audit
@@ -99,6 +110,7 @@ from app.registry_credentials import (
 )
 
 from .mock_data import INSTALL_STEPS
+from .activity_filters import matches, paginate, selected_filters
 
 ui_bp = Blueprint("ui", __name__)
 
@@ -167,6 +179,31 @@ def server_detail(server_id):
     if not server:
         abort(404)
     return render_template("servers/detail.html", server=server)
+
+
+@ui_bp.post("/servers/<server_id>/management-ip")
+@login_required
+@role_required("Admin")
+def server_management_ip_update(server_id):
+    server = find_server(server_id)
+    if server is None:
+        abort(404)
+    new_ip = request.form.get("management_ip", "").strip()
+    try:
+        updated = update_server_management_ip(server_id, new_ip)
+        if updated["ip"] != server["ip"]:
+            record_audit(
+                "SERVER_MANAGEMENT_IP_UPDATE", server_id, "SUCCESS",
+                "Đã cập nhật địa chỉ SSH của máy chủ.",
+                metadata={"old_ip": server["ip"], "new_ip": updated["ip"]},
+            )
+            flash("Đã cập nhật External IP. Hãy chạy lại Test SSH và Test Ansible.", "success")
+        else:
+            flash("External IP không thay đổi.", "info")
+    except ValueError as exc:
+        record_audit("SERVER_MANAGEMENT_IP_UPDATE", server_id, "FAILED", str(exc))
+        flash(str(exc), "danger")
+    return redirect(url_for("ui.server_detail", server_id=server_id))
 
 
 @ui_bp.post("/servers/<server_id>/delete")
@@ -322,59 +359,24 @@ def clusters():
     return render_template("clusters/list.html", servers=load_servers(), steps=INSTALL_STEPS)
 
 
-def _cluster_install_context(
-    result_message: str = "",
-    result_output: str = "",
-    selected_server_ids: list[str] | None = None,
-    selected_roles: dict[str, str] | None = None,
-) -> dict:
+def _cluster_install_context(result_message: str = "", result_output: str = "", selected_nodes=(), cluster_id=None) -> dict:
     servers = load_servers()
-    selected_ids = (
-        {str(server.get("id", "")) for server in servers}
-        if selected_server_ids is None
-        else {str(server_id) for server_id in selected_server_ids}
-    )
-    roles = selected_roles or {}
-    form_servers = []
-    for server in servers:
-        server_id = str(server.get("id", ""))
-        raw_role = str(roles.get(server_id, server.get("role", "Worker")))
-        form_servers.append({
-            **server,
-            "install_selected": server_id in selected_ids,
-            "install_role": "Master" if raw_role.strip().lower() == "master" else "Worker",
-        })
-
+    clusters_by_id = {cluster["id"]: cluster for cluster in load_clusters()}
+    join_targets = []
+    for cluster in clusters_by_id.values():
+        masters = [node for node in cluster["nodes"] if node["role"] == "Master"]
+        if cluster["status"] == "active" and len(masters) == 1:
+            join_targets.append((cluster["id"], cluster["name"], masters[0]["name"]))
     return {
-        "servers": form_servers,
-        "steps": INSTALL_STEPS,
+        "servers": [server for server in servers if not server.get("cluster_id")],
+        "installed_servers": [server for server in servers if server.get("cluster_id")],
+        "clusters_by_id": clusters_by_id,
+        "join_targets": join_targets,
+        "selected_cluster_id": join_targets[0][0] if cluster_id is None and len(join_targets) == 1 else cluster_id,
+        "selected_roles": {node["server_id"]: node["role"] for node in selected_nodes},
         "result_message": result_message,
         "result_output": result_output,
     }
-
-
-def _cluster_form_submission() -> tuple[list[dict[str, str]], list[str], dict[str, str]]:
-    servers_by_id = {str(server.get("id", "")): server for server in load_servers()}
-    selected_server_ids = list(dict.fromkeys(
-        server_id
-        for server_id in request.form.getlist("server_ids")
-        if server_id in servers_by_id
-    ))
-    selected_roles = {}
-    for server_id, server in servers_by_id.items():
-        raw_role = request.form.get(
-            f"role_{server_id}",
-            str(server.get("role", "Worker")),
-        )
-        selected_roles[server_id] = (
-            "Master" if raw_role.strip().lower() == "master" else "Worker"
-        )
-
-    selected_nodes = [
-        {"server_id": server_id, "role": selected_roles[server_id]}
-        for server_id in selected_server_ids
-    ]
-    return selected_nodes, selected_server_ids, selected_roles
 
 
 @ui_bp.route("/clusters/install")
@@ -388,46 +390,49 @@ def cluster_install():
 @login_required
 @role_required("Admin")
 def cluster_dry_run():
-    selected_nodes, selected_server_ids, selected_roles = _cluster_form_submission()
-    success, message, output = build_cluster_inventory(selected_nodes)
+    cluster_id = request.form.get("cluster_id", "").strip()
+    selected_nodes = [
+        {"server_id": server_id, "role": request.form.get(f"role_{server_id}", "Worker")}
+        for server_id in request.form.getlist("server_ids")
+    ]
+    success, message, output = build_cluster_inventory(selected_nodes, cluster_id=cluster_id)
     record_completed_job("Ansible", "Sinh inventory K3s", "cluster inventory", success, output or message, command="generate cluster.ini")
     record_audit("CLUSTER_DRY_RUN", "cluster inventory", _result_label(success), message, metadata={"nodes": selected_nodes})
     flash(message, "success" if success else "danger")
-    return render_template(
-        "clusters/install.html",
-        **_cluster_install_context(
-            message,
-            output,
-            selected_server_ids,
-            selected_roles,
-        ),
-    )
+    return render_template("clusters/install.html", **_cluster_install_context(message, output, selected_nodes, cluster_id))
 
 
 @ui_bp.post("/clusters/install")
 @login_required
 @role_required("Admin")
 def cluster_install_submit():
-    selected_nodes, selected_server_ids, selected_roles = _cluster_form_submission()
-    sudo_password = request.form.get("sudo_password", "")
-    success, message, output = install_kubernetes(selected_nodes, sudo_password)
-    steps = [
-        {"name": "INVENTORY", "status": "Done", "message": "Sinh inventory cluster", "started_at": "", "finished_at": ""},
-        {"name": "ANSIBLE", "status": "Done" if success else "Failed", "message": message, "started_at": "", "finished_at": ""},
-        {"name": "KUBECONFIG", "status": "Done" if success else "Skipped", "message": "Sync kubeconfig sau khi cài thành công", "started_at": "", "finished_at": ""},
+    cluster_id = request.form.get("cluster_id", "").strip()
+    selected_nodes = [
+        {"server_id": server_id, "role": request.form.get(f"role_{server_id}", "Worker")}
+        for server_id in request.form.getlist("server_ids")
     ]
-    record_completed_job("K3s", "Cài Kubernetes/K3s bằng Ansible", "cluster", success, output or message, command="ansible-playbook install_k3s_cluster.yml", steps=steps)
-    record_audit("CLUSTER_INSTALL", "cluster", _result_label(success), message, metadata={"nodes": selected_nodes})
+    sudo_password = request.form.get("sudo_password", "")
+    success, message, output = install_kubernetes(selected_nodes, sudo_password, cluster_id=cluster_id)
+    title = "Thêm Worker vào cụm" if cluster_id else "Cài Kubernetes/K3s bằng Ansible"
+    record_completed_job("K3s", title, cluster_id or "cluster", success, output or message, command="ansible-playbook install_k3s_cluster.yml")
+    record_audit("CLUSTER_JOIN_WORKERS" if cluster_id else "CLUSTER_INSTALL", cluster_id or "cluster", _result_label(success), message, metadata={"nodes": selected_nodes})
     flash(message, "success" if success else "danger")
-    return render_template(
-        "clusters/install.html",
-        **_cluster_install_context(
-            message,
-            output,
-            selected_server_ids,
-            selected_roles,
-        ),
-    )
+    return render_template("clusters/install.html", **_cluster_install_context(message, output, selected_nodes, cluster_id))
+
+
+@ui_bp.post("/clusters/servers/<server_id>/uninstall")
+@login_required
+@role_required("Admin")
+def cluster_uninstall(server_id):
+    if request.form.get("confirm_uninstall") != "yes":
+        flash("Cần xác nhận trước khi gỡ Kubernetes.", "danger")
+        return redirect(url_for("ui.cluster_install"))
+
+    success, message = uninstall_kubernetes(server_id)
+    record_completed_job("K3s", "Gỡ Kubernetes/K3s", server_id, success, message, command="K3s uninstall")
+    record_audit("CLUSTER_UNINSTALL", server_id, _result_label(success), message)
+    flash(message, "success" if success else "danger")
+    return redirect(url_for("ui.cluster_install"))
 
 
 @ui_bp.route("/clusters/detail")
@@ -444,6 +449,17 @@ def applications():
     apps = load_accessible_applications(
         current_user, project_id=project.id if project else None
     ) if project else []
+    from app.models import User
+
+    creator_ids = {app.get("user_id") for app in apps if app.get("user_id") is not None}
+    creators = {
+        user.id: user.username
+        for user in User.query.filter(User.id.in_(creator_ids)).all()
+    } if creator_ids else {}
+    apps = [
+        {**app, "creator_username": creators.get(app.get("user_id"), "Không rõ")}
+        for app in apps
+    ]
     return render_template("applications/list.html", applications=apps, project=project)
 
 
@@ -457,51 +473,51 @@ def application_form():
     if not has_permission(current_user, APPLICATION_CREATE, project.id):
         abort(403)
     if request.method == "POST":
+        form_data = request.form.copy()
+        # New applications always start from GitHub. Direct Docker-image
+        # applications remain supported only for existing legacy records.
+        form_data["source_type"] = "github"
+        form_data["docker_image"] = ""
         required_fields = ["name", "owner"]
-        missing_fields = [field for field in required_fields if not request.form.get(field, "").strip()]
+        missing_fields = [
+            field for field in required_fields
+            if not form_data.get(field, "").strip()
+        ]
 
         # multi-service: cần ít nhất 1 service có tên
-        service_names = request.form.getlist("service_names")
+        service_names = form_data.getlist("service_names")
         has_service = any(name.strip() for name in service_names)
         if not has_service:
             missing_fields.append("service_names")
 
-        # nếu source_type = docker, cần docker_image hoặc mỗi service có image riêng
-        if request.form.get("source_type") == "docker":
-            has_docker_image = request.form.get("docker_image", "").strip()
-            service_images = request.form.getlist("service_images")
-            has_service_image = any(img.strip() for img in service_images)
-            if not has_docker_image and not has_service_image:
-                missing_fields.append("docker_image (hoặc khai báo image trong mỗi service)")
-
-        if request.form.get("source_type") == "github" and not request.form.get("github_url", "").strip():
+        if not form_data.get("github_url", "").strip():
             missing_fields.append("github_url")
 
         if missing_fields:
             flash("Vui lòng nhập đủ thông tin application/source/runtime.", "danger")
-            return render_template("applications/form.html", form=request.form)
+            return render_template("applications/form.html", form=form_data)
 
         try:
-            application = create_application(request.form, current_user, project.id)
+            application = create_application(form_data, current_user, project.id)
         except QuotaExceeded as exc:
             record_audit(
                 "APPLICATION_CREATE",
-                request.form.get("name", ""),
+                form_data.get("name", ""),
                 "FAILED",
                 str(exc),
                 metadata=exc.details,
             )
             flash(str(exc), "danger")
-            return render_template("applications/form.html", form=request.form), 409
+            return render_template("applications/form.html", form=form_data), 409
         except ValueError as exc:
-            record_audit("APPLICATION_CREATE", request.form.get("name", ""), "FAILED", str(exc))
+            record_audit("APPLICATION_CREATE", form_data.get("name", ""), "FAILED", str(exc))
             flash(str(exc), "danger")
-            return render_template("applications/form.html", form=request.form), 409
+            return render_template("applications/form.html", form=form_data), 409
         record_audit("APPLICATION_CREATE", application["id"], "SUCCESS", f"Đã tạo application {application['name']}.")
         flash(f"Đã tạo application {application['name']}.", "success")
         return redirect(url_for("ui.application_detail", application_id=application["id"]))
 
-    return render_template("applications/form.html", form={})
+    return render_template("applications/form.html", form={"source_type": "github"})
 
 
 @ui_bp.post("/applications/analyze-repository")
@@ -608,7 +624,6 @@ def application_detail(application_id):
                 deployment.get("status", {}).get("availableReplicas", 0) or 0
             ),
         }
-    deployments = list_deployments(application_id)
     current_deployment = (
         get_deployment(application.get("current_deployment_id"))
         if application.get("current_deployment_id") else None
@@ -624,6 +639,9 @@ def application_detail(application_id):
         alert for alert in load_alerts()
         if alert.get("application_id") == application_id
     ]
+    from app.modules.networking.service import application_network_status
+
+    network_status = application_network_status(application)
     return render_template(
         "applications/detail.html",
         app=application,
@@ -633,12 +651,12 @@ def application_detail(application_id):
         deployment_runtime=deployment_runtime,
         scale_max_replicas=scale_max_replicas,
         service_scale_limits=service_scale_limits,
-        deployments=deployments,
         current_deployment=current_deployment,
         latest_pipeline=latest_pipeline,
         registry_status=registry_status,
         application_metric=application_metric,
         application_alerts=application_alerts,
+        network_status=network_status,
         scale_events=load_scale_events(application_id)[:20],
     )
 
@@ -673,6 +691,90 @@ def application_deploy(application_id):
     return redirect(url_for("ui.application_detail", application_id=application_id))
 
 
+@ui_bp.route("/applications/<application_id>/services/<service_name>/edit", methods=["GET", "POST"])
+@login_required
+def application_service_edit(application_id, service_name):
+    application = _get_authorized_application(application_id, APPLICATION_UPDATE)
+    service = next(
+        (item for item in application.get("services", []) if item.get("name") == service_name),
+        None,
+    )
+    if service is None:
+        abort(404)
+    if request.method == "GET":
+        return render_template(
+            "applications/edit_service.html",
+            app=application,
+            service=service,
+            env_text=editable_env(service),
+        )
+    try:
+        from app.db import db
+
+        proposed = update_service_configuration(application, service_name, request.form)
+        validate_application_replacement(application, proposed)
+        add_activity(proposed, "CONFIG_UPDATE", f"Đã sửa cấu hình service {service_name}.")
+        save_application(proposed)
+        db.session.commit()
+        record_audit(
+            "APPLICATION_CONFIG_UPDATE", application_id, "SUCCESS",
+            f"Đã sửa cấu hình service {service_name}.",
+            metadata={"project_id": application.get("project_id"), "service": service_name},
+        )
+        flash("Đã lưu cấu hình. Bấm Triển khai / Áp dụng để cập nhật trên Kubernetes.", "success")
+        return redirect(url_for("ui.application_detail", application_id=application_id) + "#services")
+    except (ValueError, QuotaConfigurationError, QuotaExceeded) as exc:
+        from app.db import db
+
+        db.session.rollback()
+        record_audit("APPLICATION_CONFIG_UPDATE", application_id, "FAILED", str(exc))
+        flash(str(exc), "danger")
+        return redirect(url_for("ui.application_service_edit", application_id=application_id, service_name=service_name))
+
+
+@ui_bp.post("/applications/<application_id>/network")
+@login_required
+def application_network_update(application_id):
+    application = _get_authorized_application(application_id, APPLICATION_UPDATE)
+    service_name = request.form.get("service", "").strip()
+    hostname = request.form.get("hostname", "").strip()
+    path = request.form.get("path", "/").strip() or "/"
+    tls = request.form.get("tls") == "on"
+    automatic = request.form.get("automatic") == "on"
+    try:
+        from app.modules.networking.service import configure_service_route
+
+        configure_service_route(
+            application, service_name, hostname, path, tls, automatic=automatic
+        )
+        action = "cập nhật" if hostname else "gỡ"
+        record_audit(
+            "APPLICATION_ROUTE_UPDATE",
+            application_id,
+            "SUCCESS",
+            f"Đã {action} public route cho service {service_name}.",
+            metadata={
+                "service": service_name,
+                "hostname": hostname,
+                "path": path,
+                "automatic": automatic,
+            },
+        )
+        flash(
+            "Đã lưu cấu hình route. Hãy chạy Deploy / Apply để đồng bộ lên Traefik.",
+            "success",
+        )
+    except (QuotaExceeded, ValueError) as exc:
+        from app.db import db
+
+        db.session.rollback()
+        record_audit(
+            "APPLICATION_ROUTE_UPDATE", application_id, "FAILED", str(exc)
+        )
+        flash(str(exc), "danger")
+    return redirect(url_for("ui.application_detail", application_id=application_id) + "#services")
+
+
 @ui_bp.route("/applications/<application_id>/deployments/<deployment_id>")
 @login_required
 def application_deployment_detail(application_id, deployment_id):
@@ -698,7 +800,7 @@ def application_deployment_rollback(application_id, deployment_id):
         )
     else:
         flash(f"Rollback thất bại: {message}", "danger")
-    return redirect(url_for("ui.application_detail", application_id=application_id))
+    return redirect(url_for("ui.application_deployment_history", application_id=application_id))
 
 
 @ui_bp.post("/applications/<application_id>/registry-credential")
@@ -946,6 +1048,48 @@ def application_pipeline_history(application_id):
     return render_template("applications/pipeline.html", app=application, runs=runs)
 
 
+@ui_bp.get("/applications/<application_id>/deployment-history")
+@login_required
+def application_deployment_history(application_id):
+    application = _get_authorized_application(application_id)
+    deployments = list_deployments(application_id)
+    rollback_available = any(
+        deployment.get("rollback_eligible")
+        and deployment.get("deployment_mode") == "Production"
+        and deployment.get("status") == "Ready"
+        and deployment.get("manifest")
+        and deployment.get("id") != application.get("current_deployment_id")
+        for deployment in deployments
+    )
+    return render_template(
+        "applications/deployment_history.html", app=application,
+        deployments=deployments, rollback_available=rollback_available,
+    )
+
+
+@ui_bp.get("/applications/<application_id>/activity-history")
+@login_required
+def application_activity_history(application_id):
+    application = _get_authorized_application(application_id)
+    status = request.args.get("status", "").strip()
+    event_type = request.args.get("type", "").strip()
+    logs = application.get("activity_logs", [])
+    statuses = sorted({str(log.get("status", "")) for log in logs if log.get("status")})
+    event_types = sorted({str(log.get("type", "")) for log in logs if log.get("type")})
+    if status not in statuses:
+        status = ""
+    if event_type not in event_types:
+        event_type = ""
+    logs = [log for log in logs if (not status or log.get("status") == status)
+            and (not event_type or log.get("type") == event_type)]
+    logs, page, pages, total = paginate(logs)
+    return render_template(
+        "applications/activity_history.html", app=application, logs=logs,
+        statuses=statuses, event_types=event_types, status=status,
+        event_type=event_type, page=page, pages=pages, total=total,
+    )
+
+
 @ui_bp.get("/applications/<application_id>/manifest")
 @login_required
 def application_manifest_preview(application_id):
@@ -1030,14 +1174,11 @@ def service_form():
     return redirect(url_for("ui.application_form"))
 
 
+@ui_bp.route("/deployments")
 @ui_bp.route("/deployments/detail")
 @login_required
 def deployment_detail():
-    project = get_active_project(current_user)
-    applications = load_accessible_applications(
-        current_user, project_id=project.id if project else None
-    ) if project else []
-    return render_template("deployments/detail.html", applications=applications)
+    return redirect(url_for("ui.applications"))
 
 
 @ui_bp.route("/deployments/logs")
@@ -1053,16 +1194,28 @@ def deployment_logs():
     return redirect(url_for("ui.applications"))
 
 
+def _activity_project_id(filters: dict[str, str], project: Any, projects: list[Any]) -> int | None:
+    """Resolve a project filter only within the caller's allowed scope."""
+    if not current_user.is_admin:
+        filters["project_id"] = str(project.id) if project else ""
+        return project.id if project else -1
+    allowed = {str(item.id): item.id for item in projects}
+    project_id = allowed.get(filters["project_id"])
+    filters["project_id"] = str(project_id) if project_id is not None else ""
+    return project_id
+
+
 @ui_bp.route("/jobs")
 @login_required
 def jobs():
     project = get_active_project(current_user)
-    application_ids = {
-        app["id"] for app in (
-            load_accessible_applications(current_user, project_id=project.id)
-            if project else []
-        )
-    }
+    filters = selected_filters(statuses={"Success", "Failed", "Running", "Queued", "Interrupted", "DevelopmentFallback"})
+    projects = list_accessible_projects(current_user)
+    selected_project_id = _activity_project_id(filters, project, projects)
+    applications = load_accessible_applications(current_user, project_id=selected_project_id) if selected_project_id is not None else load_accessible_applications(current_user)
+    application_ids = {app["id"] for app in applications}
+    app_project_ids = {app["id"]: str(app.get("project_id") or "") for app in applications}
+    project_names = {str(item.id): item.name for item in projects}
     pipeline_jobs = [pipeline_run_to_job(run) for run in load_pipeline_runs()]
     pipeline_jobs = [job for job in pipeline_jobs if job.get("metadata", {}).get("application_id") in application_ids]
     stored_jobs = load_accessible_jobs(
@@ -1070,43 +1223,87 @@ def jobs():
     )
     jobs_data = stored_jobs + pipeline_jobs
     jobs_data = sorted(jobs_data, key=lambda item: item.get("created_at", ""), reverse=True)
+    if selected_project_id is not None:
+        jobs_data = [job for job in jobs_data if (
+            app_project_ids.get(job.get("metadata", {}).get("application_id")) == str(selected_project_id)
+            or (not job.get("metadata", {}).get("application_id") and not current_user.is_admin and project and project.id == selected_project_id)
+        )]
+    jobs_data = [{**job, "project_name": project_names.get(
+        app_project_ids.get(job.get("metadata", {}).get("application_id"), ""), "Hệ thống"
+    )} for job in jobs_data]
+    actors = sorted({str(job.get("actor") or "") for job in jobs_data if job.get("actor")})
+    job_types = sorted({str(job.get("type") or "") for job in jobs_data if job.get("type")})
+    jobs_data = [job for job in jobs_data if (
+        (not filters["job_type"] or job.get("type") == filters["job_type"])
+        and matches(
+            filters, status=str(job.get("status") or ""), actor=str(job.get("actor") or ""),
+            timestamp=str(job.get("created_at") or ""),
+            application_id=str(job.get("metadata", {}).get("application_id") or ""),
+        )
+    )]
+    jobs_data, page, pages, total = paginate(jobs_data)
     selected_id = request.args.get("job")
     selected_job = next((job for job in jobs_data if job.get("id") == selected_id), None) if selected_id else None
     selected_job = selected_job or (jobs_data[0] if jobs_data else None)
-    return render_template("jobs/detail.html", jobs=jobs_data, selected_job=selected_job)
+    return render_template("jobs/detail.html", jobs=jobs_data, selected_job=selected_job,
+                           filters=filters, projects=projects, applications=applications,
+                           actors=actors, job_types=job_types, page=page, pages=pages, total=total)
 
 
 @ui_bp.route("/cicd")
 @login_required
 def cicd():
     project = get_active_project(current_user)
-    application_ids = {
-        app["id"] for app in (
-            load_accessible_applications(current_user, project_id=project.id)
-            if project else []
-        )
-    }
+    filters = selected_filters(statuses={"Success", "Failed", "Running", "Queued", "Interrupted", "DevelopmentFallback"})
+    projects = list_accessible_projects(current_user)
+    selected_project_id = _activity_project_id(filters, project, projects)
+    applications = load_accessible_applications(current_user, project_id=selected_project_id) if selected_project_id is not None else load_accessible_applications(current_user)
+    application_ids = {app["id"] for app in applications}
+    project_names = {str(item.id): item.name for item in projects}
+    app_project_ids = {app["id"]: str(app.get("project_id") or "") for app in applications}
     runs = [
-        run for run in load_pipeline_runs()
+        {**run, "project_name": project_names.get(app_project_ids.get(run.get("application_id"), ""), "Hệ thống")}
+        for run in load_pipeline_runs()
         if run.get("application_id") in application_ids
     ]
-    events = load_all_pipeline_events(application_ids)
+    actors = sorted({str(run.get("actor") or "") for run in runs if run.get("actor")})
+    runs = [run for run in runs if matches(
+        filters, status=str(run.get("status") or ""), actor=str(run.get("actor") or ""),
+        timestamp=str(run.get("created_at") or ""), application_id=str(run.get("application_id") or ""),
+    )]
+    filtered_run_ids = {run.get("id") for run in runs}
+    events = [event for event in load_all_pipeline_events(application_ids)
+              if event.get("run_id") in filtered_run_ids]
+    events = events[:20]
     stats = {
         "total": len(runs),
         "running": sum(run.get("status") in {"Running", "Queued"} for run in runs),
         "failed": sum(run.get("status") == "Failed" for run in runs),
         "success": sum(run.get("status") == "Success" for run in runs),
     }
+    runs, page, pages, total = paginate(runs)
     return render_template(
         "cicd.html",
         events=events,
         runs=runs,
         stats=stats,
+        filters=filters, projects=projects, applications=applications,
+        actors=actors, page=page, pages=pages, total=total,
+    )
+
+
+@ui_bp.get("/admin/registry")
+@login_required
+@role_required("Admin")
+def platform_registry_settings():
+    return render_template(
+        "admin/registry.html",
         platform_registry=registry_credential_status({}),
     )
 
 
 @ui_bp.post("/cicd/registry-credential")
+@ui_bp.post("/admin/registry")
 @login_required
 @role_required("Admin")
 def platform_registry_credential():
@@ -1116,8 +1313,8 @@ def platform_registry_credential():
     username = request.form.get("registry_username", "").strip().lower()
     credential = request.form.get("registry_credential", "")
     if not username or not credential:
-        flash("Registry username và PAT/token không được để trống.", "danger")
-        return redirect(url_for("ui.cicd") + "#platform-registry")
+        flash("Tên người dùng Registry và PAT/token không được để trống.", "danger")
+        return redirect(url_for("ui.platform_registry_settings") + "#platform-registry")
     try:
         save_registry_credential(
             PLATFORM_DEFAULT_REFERENCE,
@@ -1146,7 +1343,7 @@ def platform_registry_credential():
             metadata={"registry": registry_url, "username": username},
         )
         flash(str(exc), "danger")
-    return redirect(url_for("ui.cicd") + "#platform-registry")
+    return redirect(url_for("ui.platform_registry_settings") + "#platform-registry")
 
 
 def _get_monitoring_data(user: Any | None = None) -> dict[str, Any]:
@@ -1207,6 +1404,10 @@ def _get_monitoring_data(user: Any | None = None) -> dict[str, Any]:
         "ready_pods": ready_pods,
         "pod_health_pct": round(ready_pods / max(total_pods, 1) * 100, 1),
     }
+    runtime_usage = {
+        "cpu_millicores": round(sum(a.get("cpu_millicores", 0) for a in app_metrics_list), 2),
+        "memory_mib": round(sum(a.get("memory_bytes", 0) for a in app_metrics_list) / (1024 * 1024), 1),
+    }
 
     # --- alerts ---
     all_alerts: list[dict[str, Any]] = []
@@ -1242,12 +1443,16 @@ def _get_monitoring_data(user: Any | None = None) -> dict[str, Any]:
     except Exception:
         pass
 
-    # --- grafana ---
+    # A Grafana dashboard can query cluster-wide metrics. Project members use
+    # the scoped application and quota data below instead.
     grafana_embed: str = ""
-    try:
-        grafana_embed = get_grafana_embed_url() or ""
-    except Exception:
-        pass
+    if actor.is_admin:
+        try:
+            grafana_embed = get_grafana_embed_url() or ""
+        except Exception:
+            pass
+
+    quota = build_quota_dashboard(project, applications=apps) if not actor.is_admin else None
 
     # --- ring buffer ---
     try:
@@ -1260,9 +1465,12 @@ def _get_monitoring_data(user: Any | None = None) -> dict[str, Any]:
         "app_metrics": app_metrics_list,
         "applications": apps,
         "summary": summary,
+        "runtime_usage": runtime_usage,
         "alerts": all_alerts,
         "alert_counts": alert_counts,
         "grafana_embed": grafana_embed,
+        "project": {"id": project.id, "name": project.name},
+        "quota": quota,
         "fetched_at": datetime.now().strftime("%H:%M:%S"),
     }
 
@@ -1271,6 +1479,8 @@ def _get_monitoring_data(user: Any | None = None) -> dict[str, Any]:
 @login_required
 def monitoring():
     data = _get_monitoring_data()
+    if not current_user.is_admin:
+        return render_template("monitoring_project.html", **data)
     return render_template(
         "monitoring.html",
         servers=load_servers() if current_user.is_admin else [],
@@ -1284,12 +1494,26 @@ def monitoring():
     )
 
 
+@ui_bp.get("/monitoring/applications/<application_id>/pods")
+@login_required
+def monitoring_application_pods(application_id):
+    application = _get_authorized_application(application_id, MONITORING_READ)
+    from app.modules.monitoring.pods import collect_application_pods
+
+    observations = collect_application_pods(application)
+    return render_template(
+        "monitoring_pods.html", application=application, **observations
+    )
+
+
 @ui_bp.route("/monitoring/api/metrics")
 @login_required
 def monitoring_api_metrics():
     """JSON endpoint for real-time AJAX polling. Always returns valid JSON."""
     try:
         return jsonify(_get_monitoring_data())
+    except HTTPException:
+        raise
     except Exception as exc:
         current_app.logger.exception("monitoring_api_metrics failed")
         return jsonify({"error": str(exc), "fetched_at": ""}), 500
@@ -1417,6 +1641,8 @@ def monitoring_refresh():
 @login_required
 def monitoring_grafana():
     """Render Grafana embedded iframe page."""
+    if not current_user.is_admin:
+        return redirect(url_for("ui.monitoring"))
     data = _get_monitoring_data()
     grafana_embed = get_grafana_embed_url() or data.get("grafana_embed", "")
     return render_template(
@@ -1583,13 +1809,34 @@ def monitoring_ack_alert(alert_id):
 @login_required
 def audit():
     project = _require_active_project_permission(AUDIT_READ)
-    logs = load_audit_logs()
+    filters = selected_filters(statuses={"SUCCESS", "FAILED", "WARNING"})
+    projects = list_accessible_projects(current_user)
+    selected_project_id = _activity_project_id(filters, project, projects)
+    project_names = {str(item.id): item.name for item in projects}
+    logs = load_audit_logs(limit=None)
     if not current_user.is_admin:
         logs = [
             log for log in logs
             if str(log.get("metadata", {}).get("project_id")) == str(project.id)
         ]
-    return render_template("audit.html", logs=logs, project=project)
+    elif selected_project_id is not None:
+        logs = [log for log in logs if str(log.get("metadata", {}).get("project_id")) == str(selected_project_id)]
+    logs = [{**log, "project_name": project_names.get(
+        str(log.get("metadata", {}).get("project_id")), "Hệ thống"
+    )} for log in logs]
+    actors = sorted({str(log.get("user") or "") for log in logs if log.get("user")})
+    actions = sorted({str(log.get("action") or "") for log in logs if log.get("action")})
+    action = request.args.get("action", "").strip()[:100]
+    logs = [log for log in logs if (
+        (not action or log.get("action") == action)
+        and matches(filters, status=str(log.get("result") or ""),
+                    actor=str(log.get("user") or ""),
+                    timestamp=str(log.get("created_at") or log.get("time") or ""))
+    )]
+    logs, page, pages, total = paginate(logs)
+    return render_template("audit.html", logs=logs, project=project,
+                           filters=filters, projects=projects, actors=actors,
+                           actions=actions, action=action, page=page, pages=pages, total=total)
 
 
 # ---------------------------------------------------------------------------

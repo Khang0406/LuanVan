@@ -1,20 +1,23 @@
-from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
+from flask import Blueprint, abort, flash, redirect, render_template, request, session, url_for
 from flask_login import current_user, login_required
 
 from app.db import db
-from app.models import ProjectMembership, SubscriptionUpgradeRequest
-from app.modules.audit.service import record_audit
-from app.modules.auth.routes import role_required
+from app.models import ProjectMembership, SubscriptionUpgradeRequest, User
+from app.modules.audit.service import load_audit_logs, record_audit
 from app.modules.authorization.service import (
+    MEMBER_MANAGE,
     PERMISSIONS,
     PROJECT_MANAGE,
     QUOTA_MANAGE,
+    SUBSCRIPTION_REQUEST,
     has_permission,
     permission_keys,
     role_options,
 )
 from app.modules.projects.service import (
     add_project_member,
+    archive_project,
+    can_delete_project,
     can_manage_project,
     create_project,
     get_accessible_project,
@@ -33,26 +36,59 @@ projects_bp = Blueprint("projects", __name__, url_prefix="/projects")
 @projects_bp.get("")
 @login_required
 def project_list():
+    projects = list_accessible_projects(current_user)
+    creators = {}
+    if current_user.is_admin:
+        project_ids = {project.id for project in projects}
+        for entry in load_audit_logs(limit=None):
+            if entry.get("action") != "PROJECT_CREATE" or entry.get("result") != "SUCCESS":
+                continue
+            metadata = entry.get("metadata") or {}
+            if not isinstance(metadata, dict):
+                continue
+            project_id = metadata.get("project_id")
+            if project_id in project_ids:
+                creators[project_id] = entry.get("user") or "Không rõ"
     return render_template(
-        "projects/list.html", projects=list_accessible_projects(current_user)
+        "projects/list.html",
+        projects=projects,
+        project_creators=creators,
+        deletable_project_ids={
+            project.id for project in projects if can_delete_project(current_user, project)
+        },
     )
 
 
 @projects_bp.route("/new", methods=["GET", "POST"])
 @login_required
-@role_required("Admin", "Developer")
 def project_create():
+    if current_user.role not in {"Admin", "Developer"}:
+        abort(403)
+    owner_options = (
+        User.query.filter_by(status=User.STATUS_ACTIVE, active=True)
+        .filter(User.role.in_(("Admin", "Developer")))
+        .order_by(User.username)
+        .all()
+        if current_user.is_admin else []
+    )
     if request.method == "POST":
         try:
+            owner = None
+            if current_user.is_admin:
+                owner_id = request.form.get("owner_user_id", type=int)
+                owner = db.session.get(User, owner_id) if owner_id is not None else None
+                if owner is None:
+                    raise ValueError("Vui lòng chọn tài khoản chủ dự án hợp lệ.")
             project = create_project(
                 request.form.get("name", ""),
                 request.form.get("description", ""),
                 current_user,
+                owner=owner,
             )
         except ValueError as exc:
             record_audit("PROJECT_CREATE", request.form.get("name", ""), "FAILED", str(exc))
             flash(str(exc), "danger")
-            return render_template("projects/form.html", form=request.form), 409
+            return render_template("projects/form.html", form=request.form, owner_options=owner_options), 409
         select_active_project(current_user, project.id)
         record_audit(
             "PROJECT_CREATE",
@@ -77,7 +113,9 @@ def project_create():
             )
         flash(f"Đã tạo project {project.name}.", "success")
         return redirect(url_for("projects.project_detail", project_id=project.id))
-    return render_template("projects/form.html", form={})
+    return render_template(
+        "projects/form.html", form={"owner_user_id": current_user.id}, owner_options=owner_options
+    )
 
 
 @projects_bp.post("/select")
@@ -110,7 +148,9 @@ def project_detail(project_id: int):
     return render_template(
         "projects/detail.html",
         project=project,
-        can_manage=can_manage_project(current_user, project),
+        can_delete=can_delete_project(current_user, project),
+        can_manage_members=has_permission(current_user, MEMBER_MANAGE, project.id),
+        can_transfer_owner=can_manage_project(current_user, project),
         roles=role_options(),
         transfer_candidates=[
             membership
@@ -120,6 +160,29 @@ def project_detail(project_id: int):
             and membership.user.active
         ],
     )
+
+
+@projects_bp.post("/<int:project_id>/delete")
+@login_required
+def project_delete(project_id: int):
+    project = get_accessible_project(current_user, project_id)
+    if not project:
+        abort(404)
+    if not can_delete_project(current_user, project):
+        abort(403)
+    try:
+        project = archive_project(project_id, current_user)
+    except ValueError as exc:
+        flash(str(exc), "danger")
+        return redirect(url_for("projects.project_detail", project_id=project_id))
+    if session.get("active_project_id") == project_id:
+        session.pop("active_project_id", None)
+    record_audit(
+        "PROJECT_DELETE", project.slug, "SUCCESS", f"Đã xóa dự án {project.name}.",
+        metadata={"project_id": project.id},
+    )
+    flash(f"Đã xóa dự án {project.name}.", "success")
+    return redirect(url_for("projects.project_list"))
 
 
 @projects_bp.route("/<int:project_id>/subscription", methods=["GET", "POST"])
@@ -139,7 +202,7 @@ def project_subscription(project_id: int):
         submit_upgrade_request,
     )
 
-    can_request = has_permission(current_user, PROJECT_MANAGE, project.id)
+    can_request = has_permission(current_user, SUBSCRIPTION_REQUEST, project.id)
     if request.method == "POST":
         if not can_request:
             abort(403)
@@ -149,7 +212,6 @@ def project_subscription(project_id: int):
                 current_user,
                 request.form.get("plan", ""),
                 request.form.get("reason", ""),
-                request.form,
             )
         except SubscriptionError as exc:
             record_audit(
@@ -189,7 +251,6 @@ def project_subscription(project_id: int):
         "projects/subscription.html",
         project=project,
         subscription=subscription,
-        current_limits=dashboard["limits"],
         quota_resources=dashboard["resources"],
         quota_summary=dashboard["summary"],
         plans=list_plans(),
@@ -199,6 +260,12 @@ def project_subscription(project_id: int):
         pending_request=pending_request,
         history=list_subscription_history(project.id),
         can_request=can_request,
+        can_cancel_request=bool(
+            pending_request and can_request and (
+                pending_request.requested_by_user_id == current_user.id
+                or project.owner_user_id == current_user.id
+            )
+        ),
         can_sync=has_permission(current_user, QUOTA_MANAGE, project.id),
     )
 
@@ -211,11 +278,16 @@ def project_subscription_request_cancel(project_id: int, request_id: int):
     project = get_accessible_project(current_user, project_id)
     if not project:
         abort(404)
-    if not can_manage_project(current_user, project):
+    if not has_permission(current_user, SUBSCRIPTION_REQUEST, project.id):
         abort(403)
     upgrade_request = db.session.get(SubscriptionUpgradeRequest, request_id)
     if not upgrade_request or upgrade_request.project_id != project.id:
         abort(404)
+    if (
+        upgrade_request.requested_by_user_id != current_user.id
+        and project.owner_user_id != current_user.id
+    ):
+        abort(403)
 
     from app.modules.subscriptions.service import (
         SubscriptionError,
@@ -238,7 +310,7 @@ def project_subscription_request_cancel(project_id: int, request_id: int):
             "SUBSCRIPTION_REQUEST_CANCEL",
             str(item.id),
             "SUCCESS",
-            "Owner đã rút yêu cầu thay đổi gói.",
+            "Đã rút yêu cầu thay đổi gói.",
             metadata={"project_id": project.id, "request_id": item.id},
         )
         flash("Đã rút yêu cầu thay đổi gói.", "success")
@@ -294,6 +366,8 @@ def project_tokens(project_id: int):
     project = get_accessible_project(current_user, project_id)
     if not project:
         abort(404)
+    if current_user.is_admin:
+        abort(403)
     from app.modules.api_tokens.service import (
         ApiTokenError,
         create_api_token,
@@ -377,7 +451,7 @@ def project_member_add(project_id: int):
     project = get_accessible_project(current_user, project_id)
     if not project:
         abort(404)
-    if not can_manage_project(current_user, project):
+    if not has_permission(current_user, MEMBER_MANAGE, project.id):
         abort(403)
     try:
         membership = add_project_member(
@@ -411,7 +485,7 @@ def project_member_role(project_id: int, membership_id: int):
     project = get_accessible_project(current_user, project_id)
     if not project:
         abort(404)
-    if not can_manage_project(current_user, project):
+    if not has_permission(current_user, MEMBER_MANAGE, project.id):
         abort(403)
     membership = db.session.get(ProjectMembership, membership_id)
     if not membership or membership.project_id != project.id:
@@ -508,7 +582,7 @@ def project_member_status(project_id: int, membership_id: int):
     project = get_accessible_project(current_user, project_id)
     if not project:
         abort(404)
-    if not can_manage_project(current_user, project):
+    if not has_permission(current_user, MEMBER_MANAGE, project.id):
         abort(403)
     membership = db.session.get(ProjectMembership, membership_id)
     if not membership or membership.project_id != project.id:
@@ -543,7 +617,7 @@ def project_member_remove(project_id: int, membership_id: int):
     project = get_accessible_project(current_user, project_id)
     if not project:
         abort(404)
-    if not can_manage_project(current_user, project):
+    if not has_permission(current_user, MEMBER_MANAGE, project.id):
         abort(403)
     membership = db.session.get(ProjectMembership, membership_id)
     if not membership or membership.project_id != project.id:

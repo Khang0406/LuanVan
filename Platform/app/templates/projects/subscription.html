@@ -2,22 +2,25 @@
 {% block title %}Gói sử dụng - {{ project.name }}{% endblock %}
 {% block content %}
 <div class="d-flex justify-content-between align-items-start mb-4">
-  <div><h1>Quota tài nguyên</h1><p class="text-muted">Project <strong>{{ project.name }}</strong></p></div>
-  <a class="btn btn-outline-secondary" href="{{ url_for('projects.project_detail', project_id=project.id) }}">Quay lại project</a>
+  <div><h1>Hạn mức tài nguyên</h1><p class="text-muted">Dự án <strong>{{ project.name }}</strong></p></div>
+  <div class="d-flex gap-2">
+    {% if can_request and not pending_request %}<a class="btn btn-primary" href="#upgrade-request">Yêu cầu thay đổi gói</a>{% endif %}
+    <a class="btn btn-outline-secondary" href="{{ url_for('projects.project_detail', project_id=project.id) }}">Quay lại dự án</a>
+  </div>
 </div>
 
 {% if quota_summary.exhausted_count %}
 <div class="alert alert-danger" role="alert">
-  <strong>Project đã hết quota.</strong> {{ quota_summary.exhausted_count }} tài nguyên đã chạm giới hạn; deploy hoặc scale-up có thể bị từ chối.
+  <strong>Dự án đã hết hạn mức.</strong> {{ quota_summary.exhausted_count }} tài nguyên đã chạm giới hạn; yêu cầu triển khai hoặc tăng bản sao có thể bị từ chối.
   {% if can_request and not pending_request %}<a class="alert-link" href="#upgrade-request">Gửi yêu cầu nâng cấp</a>.{% endif %}
 </div>
 {% elif quota_summary.critical_count %}
 <div class="alert alert-warning" role="alert">
-  <strong>Project sắp hết quota.</strong> {{ quota_summary.critical_count }} tài nguyên đã sử dụng từ 85%.
+  <strong>Dự án sắp hết hạn mức.</strong> {{ quota_summary.critical_count }} tài nguyên đã sử dụng từ 85%.
   {% if can_request and not pending_request %}<a class="alert-link" href="#upgrade-request">Xem gói nâng cấp</a>.{% endif %}
 </div>
 {% elif quota_summary.warning_count %}
-<div class="alert alert-info" role="alert">Có {{ quota_summary.warning_count }} tài nguyên đã sử dụng từ 70%. Hãy theo dõi trước lần deploy tiếp theo.</div>
+<div class="alert alert-info" role="alert">Có {{ quota_summary.warning_count }} tài nguyên đã sử dụng từ 70%. Hãy theo dõi trước lần triển khai tiếp theo.</div>
 {% endif %}
 
 <div class="row g-3 mb-4">
@@ -31,12 +34,12 @@
   </div></div></div>
   <div class="col-lg-4"><div class="card soft-card h-100"><div class="card-body p-4">
     <div class="d-flex justify-content-between align-items-start"><div><div class="small text-muted">Kubernetes quota</div><h5 class="mb-1"><code>{{ project.kubernetes_namespace or 'Chưa cấp' }}</code></h5></div>
-      <span class="badge bg-{{ 'success' if project.quota_sync_status == 'Synced' else 'warning text-dark' if project.quota_sync_status in ['Pending', 'Drifted'] else 'danger' }}">{{ project.quota_sync_status }}</span>
+      <span class="badge bg-{{ 'success' if project.quota_sync_status == 'Synced' else 'warning text-dark' if project.quota_sync_status in ['Pending', 'Drifted'] else 'danger' }}">{{ {'Synced': 'Đã đồng bộ', 'Pending': 'Đang chờ', 'Drifted': 'Bị thay đổi ngoài hệ thống', 'Error': 'Lỗi đồng bộ', 'Failed': 'Thất bại'}.get(project.quota_sync_status, project.quota_sync_status) }}</span>
     </div>
     <div class="small text-muted">{{ project.quota_sync_message or 'Chưa kiểm tra trạng thái đồng bộ.' }}</div>
     {% if project.quota_synced_at %}<div class="small text-muted">Đồng bộ gần nhất: {{ project.quota_synced_at.strftime('%d/%m/%Y %H:%M') }}</div>{% endif %}
     {% if can_sync %}<form method="post" action="{{ url_for('projects.project_quota_sync', project_id=project.id) }}" class="mt-3 d-flex gap-2">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-sm btn-outline-secondary" name="action" value="inspect">Kiểm tra drift</button><button class="btn btn-sm btn-primary" name="action" value="sync">Đồng bộ lại</button>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-sm btn-outline-secondary" name="action" value="inspect">Kiểm tra thay đổi</button><button class="btn btn-sm btn-primary" name="action" value="sync">Đồng bộ lại</button>
     </form>{% endif %}
   </div></div></div>
 </div>
@@ -60,28 +63,28 @@
 
 {% if pending_request %}
 <div class="alert alert-warning d-flex flex-wrap justify-content-between align-items-center gap-3" id="upgrade-request">
-  <div><strong>Yêu cầu nâng cấp đang chờ xử lý.</strong> Gói {{ pending_request.requested_plan.name }}, gửi lúc {{ pending_request.created_at.strftime('%d/%m/%Y %H:%M') }}. Không thể gửi thêm yêu cầu cho đến khi Admin xử lý.</div>
-  {% if can_request %}<form method="post" action="{{ url_for('projects.project_subscription_request_cancel', project_id=project.id, request_id=pending_request.id) }}">
+  <div><strong>Yêu cầu nâng cấp đang chờ xử lý.</strong> Gói {{ pending_request.requested_plan.name }}, gửi lúc {{ pending_request.created_at.strftime('%d/%m/%Y %H:%M') }}. Không thể gửi thêm yêu cầu cho đến khi quản trị viên xử lý.</div>
+  {% if can_cancel_request %}<form method="post" action="{{ url_for('projects.project_subscription_request_cancel', project_id=project.id, request_id=pending_request.id) }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <button class="btn btn-sm btn-outline-danger" type="submit">Rút yêu cầu</button>
   </form>{% endif %}
 </div>
 {% elif can_request %}
 <div class="card soft-card mb-4" id="upgrade-request"><div class="card-body p-4">
-  <h5>Yêu cầu thay đổi gói</h5><p class="small text-muted">Không tích hợp thanh toán; Platform Admin sẽ xem xét yêu cầu.</p>
+  <h5>Yêu cầu thay đổi gói</h5><p class="small text-muted">Không tích hợp thanh toán; quản trị viên nền tảng sẽ xem xét yêu cầu.</p>
   <form method="post"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><div class="row g-3">
     <div class="col-md-4"><label class="form-label">Gói mong muốn</label><select class="form-select" name="plan" id="requested-plan" required>{% for plan in plans %}<option value="{{ plan.key }}">{{ plan.name }}</option>{% endfor %}</select></div>
     <div class="col-md-8"><label class="form-label">Lý do</label><textarea class="form-control" name="reason" minlength="10" maxlength="1000" required></textarea></div>
-  </div><details class="mt-3"><summary>Hạn mức đề xuất cho gói Custom</summary><div class="row g-2 mt-1">{% for key, label in limit_fields.items() %}<div class="col-md-4"><label class="form-label small">{{ label }}</label><input class="form-control" type="number" min="0" name="{{ key }}" value="{{ current_limits.get(key, 0) }}"></div>{% endfor %}</div></details>
+  </div>
   <button class="btn btn-primary mt-3" type="submit">Gửi yêu cầu</button></form>
 </div></div>
 {% endif %}
 
 <div class="card soft-card mb-4"><div class="card-body p-0"><div class="p-4 pb-2"><h5>Yêu cầu thay đổi</h5></div><div class="table-responsive"><table class="table mb-0"><thead><tr><th>Thời gian</th><th>Gói</th><th>Người gửi</th><th>Trạng thái</th><th>Phản hồi</th></tr></thead><tbody>
-{% for item in requests %}<tr><td>{{ item.created_at.strftime('%d/%m/%Y %H:%M') }}</td><td>{{ item.requested_plan.name }}</td><td>{{ item.requested_by.username if item.requested_by else '-' }}</td><td><span class="badge bg-{{ 'warning text-dark' if item.status == 'Pending' else 'success' if item.status == 'Approved' else 'secondary' if item.status == 'Cancelled' else 'danger' }}">{{ item.status }}</span></td><td>{{ item.admin_note or '-' }}</td></tr>{% else %}<tr><td colspan="5" class="text-center text-muted py-3">Chưa có yêu cầu.</td></tr>{% endfor %}
+{% for item in requests %}<tr><td>{{ item.created_at.strftime('%d/%m/%Y %H:%M') }}</td><td>{{ item.requested_plan.name }}</td><td>{{ item.requested_by.username if item.requested_by else '-' }}</td><td><span class="badge bg-{{ 'warning text-dark' if item.status == 'Pending' else 'success' if item.status == 'Approved' else 'secondary' if item.status == 'Cancelled' else 'danger' }}">{{ {'Pending': 'Đang chờ', 'Approved': 'Đã duyệt', 'Rejected': 'Đã từ chối', 'Cancelled': 'Đã rút'}.get(item.status, item.status) }}</span></td><td>{{ item.admin_note or '-' }}</td></tr>{% else %}<tr><td colspan="5" class="text-center text-muted py-3">Chưa có yêu cầu.</td></tr>{% endfor %}
 </tbody></table></div></div></div>
 
 <div class="card soft-card"><div class="card-body p-0"><div class="p-4 pb-2"><h5>Lịch sử gói và quota</h5></div><div class="table-responsive"><table class="table mb-0"><thead><tr><th>Thời gian</th><th>Thay đổi</th><th>Hành động</th><th>Người thực hiện</th><th>Chi tiết</th></tr></thead><tbody>
-{% for item in history %}{% set old_limits = decode_limits(item.from_limits_json) %}{% set new_limits = decode_limits(item.to_limits_json) %}<tr><td>{{ item.created_at.strftime('%d/%m/%Y %H:%M') }}</td><td>{{ item.from_plan.name if item.from_plan else 'Chưa có' }} → {{ item.to_plan.name }}</td><td>{{ item.action }}</td><td>{{ item.actor.username if item.actor else 'System' }}</td><td><details><summary>Xem quota</summary><div class="small mt-2">{% for key, label in limit_fields.items() %}{% if old_limits.get(key) != new_limits.get(key) %}<div>{{ label }}: {{ old_limits.get(key, 0) }} → {{ new_limits.get(key, 0) }}</div>{% endif %}{% endfor %}</div></details></td></tr>{% endfor %}
+{% for item in history %}{% set old_limits = decode_limits(item.from_limits_json) %}{% set new_limits = decode_limits(item.to_limits_json) %}<tr><td>{{ item.created_at.strftime('%d/%m/%Y %H:%M') }}</td><td>{{ item.from_plan.name if item.from_plan else 'Chưa có' }} → {{ item.to_plan.name }}</td><td>{{ {'INITIAL_ASSIGNMENT': 'Cấp gói ban đầu', 'REQUEST_APPROVED': 'Duyệt yêu cầu', 'ADMIN_ASSIGNMENT': 'Admin cấp trực tiếp'}.get(item.action, item.action) }}</td><td>{{ item.actor.username if item.actor else 'Hệ thống' }}</td><td><details><summary>Xem quota</summary><div class="small mt-2">{% for key, label in limit_fields.items() %}{% if old_limits.get(key) != new_limits.get(key) %}<div>{{ label }}: {{ old_limits.get(key, 0) }} → {{ new_limits.get(key, 0) }}</div>{% endif %}{% endfor %}</div></details></td></tr>{% endfor %}
 </tbody></table></div></div></div>
 {% endblock %}
