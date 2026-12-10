@@ -17,18 +17,7 @@
             <label class="form-label" for="description">Mô tả</label>
             <textarea class="form-control" id="description" name="description" maxlength="500" rows="4">{{ form.description or '' }}</textarea>
           </div>
-          {% if current_user.is_admin %}
-          <div class="mb-3">
-            <label class="form-label" for="owner_user_id">Chủ dự án (Owner) *</label>
-            <select class="form-select" id="owner_user_id" name="owner_user_id" required>
-              <option value="">Chọn tài khoản Developer</option>
-              {% for user in owner_options %}
-              <option value="{{ user.id }}" {{ 'selected' if form.owner_user_id|string == user.id|string else '' }}>{{ user.username }} ({{ user.email or 'chưa có email' }})</option>
-              {% endfor %}
-            </select>
-            <div class="form-text">Owner quản lý thành viên và triển khai ứng dụng. Admin chỉ giám sát và cấu hình nền tảng.</div>
-          </div>
-          {% endif %}
+          <p class="form-text">Bạn sẽ là chủ sở hữu của dự án này.</p>
           <button class="btn btn-primary" type="submit">Tạo project</button>
           <a class="btn btn-outline-secondary" href="{{ url_for('projects.project_list') }}">Hủy</a>
         </form>

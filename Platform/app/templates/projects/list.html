@@ -17,7 +17,10 @@
       <div class="card-body p-4">
         <div class="d-flex justify-content-between">
           <h4>{{ project.name }}</h4>
-          <span class="badge bg-{{ 'success' if project.status == 'Active' else 'secondary' }}">{{ {'Active': 'Đang hoạt động', 'Archived': 'Đã lưu trữ'}.get(project.status, project.status) }}</span>
+          <div class="d-flex gap-1 align-items-start">
+            <span class="badge bg-{{ 'success' if project.status == 'Active' else 'secondary' }}">{{ {'Active': 'Đang hoạt động', 'Archived': 'Đã lưu trữ'}.get(project.status, project.status) }}</span>
+            {% if current_user.is_admin and project.owner_user_id != current_user.id %}<span class="badge text-bg-light">Chỉ xem</span>{% endif %}
+          </div>
         </div>
         <div class="text-muted mb-2"><code>{{ project.slug }}</code></div>
         <p>{{ project.description or 'Chưa có mô tả.' }}</p>

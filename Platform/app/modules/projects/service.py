@@ -134,11 +134,7 @@ def can_access_project(user: Any, project_id: int) -> bool:
 
 
 def can_manage_project(user: Any, project: Project) -> bool:
-    return bool(
-        not getattr(user, "is_admin", False)
-        and not getattr(user, "platform_admin", False)
-        and is_project_owner(user, project.id)
-    )
+    return bool(is_project_owner(user, project.id))
 
 
 def can_delete_project(user: User, project: Project) -> bool:
@@ -200,17 +196,11 @@ def select_active_project(user: Any, project_id: int) -> Project | None:
 def create_project(
     name: str, description: str, creator: User, *, owner: User | None = None
 ) -> Project:
-    if creator.is_admin:
-        if (
-            owner is None
-            or owner.role != "Developer"
-            or owner.status != User.STATUS_ACTIVE
-            or not owner.active
-        ):
-            raise ValueError("Admin phải chọn một tài khoản Developer đang hoạt động làm Owner.")
-    elif owner is not None and owner.id != creator.id:
+    if owner is not None and owner.id != creator.id:
         raise ValueError("Bạn không được chọn Owner cho project của người khác.")
-    owner = owner or creator
+    if creator.role not in {"Admin", "Developer"} or creator.status != User.STATUS_ACTIVE or not creator.active:
+        raise ValueError("Chỉ tài khoản Admin hoặc Developer đang hoạt động được tạo dự án.")
+    owner = creator
     clean_name = name.strip()
     if len(clean_name) < 3 or len(clean_name) > 120:
         raise ValueError("Tên project phải có từ 3 đến 120 ký tự.")
@@ -390,10 +380,10 @@ def project_to_dict(project: Project, user: Any | None = None) -> dict[str, Any]
         )
         membership = None if is_platform_admin else get_membership(user, project.id)
         payload["my_role"] = (
-            "Platform Admin"
-            if is_platform_admin
-            else "Owner"
+            "Owner"
             if project.owner_user_id == getattr(user, "id", None)
+            else "Platform Admin"
+            if is_platform_admin
             else membership.role.name if membership and membership.role else None
         )
         payload["permissions"] = sorted(permission_keys(user, project.id))

@@ -2,7 +2,7 @@ from flask import Blueprint, abort, flash, redirect, render_template, request, s
 from flask_login import current_user, login_required
 
 from app.db import db
-from app.models import ProjectMembership, SubscriptionUpgradeRequest, User
+from app.models import ProjectMembership, SubscriptionUpgradeRequest
 from app.modules.audit.service import load_audit_logs, record_audit
 from app.modules.authorization.service import (
     MEMBER_MANAGE,
@@ -60,28 +60,17 @@ def project_list():
 def project_create():
     if current_user.role not in {"Admin", "Developer"}:
         abort(403)
-    owner_options = (
-        User.query.filter_by(role="Developer", status=User.STATUS_ACTIVE, active=True)
-        .order_by(User.username)
-        .all()
-        if current_user.is_admin else []
-    )
     if request.method == "POST":
         try:
-            owner = None
-            if current_user.is_admin:
-                owner_id = int(request.form.get("owner_user_id", ""))
-                owner = db.session.get(User, owner_id)
             project = create_project(
                 request.form.get("name", ""),
                 request.form.get("description", ""),
                 current_user,
-                owner=owner,
             )
         except ValueError as exc:
             record_audit("PROJECT_CREATE", request.form.get("name", ""), "FAILED", str(exc))
             flash(str(exc), "danger")
-            return render_template("projects/form.html", form=request.form, owner_options=owner_options), 409
+            return render_template("projects/form.html", form=request.form), 409
         select_active_project(current_user, project.id)
         record_audit(
             "PROJECT_CREATE",
@@ -106,7 +95,7 @@ def project_create():
             )
         flash(f"Đã tạo project {project.name}.", "success")
         return redirect(url_for("projects.project_detail", project_id=project.id))
-    return render_template("projects/form.html", form={}, owner_options=owner_options)
+    return render_template("projects/form.html", form={})
 
 
 @projects_bp.post("/select")
