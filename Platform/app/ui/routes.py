@@ -356,7 +356,12 @@ def servers_bulk_bootstrap_sudo():
 @login_required
 @role_required("Admin")
 def clusters():
-    return render_template("clusters/list.html", servers=load_servers(), steps=INSTALL_STEPS)
+    return render_template(
+        "clusters/list.html",
+        servers=load_servers(),
+        clusters_by_id={cluster["id"]: cluster for cluster in load_clusters()},
+        steps=INSTALL_STEPS,
+    )
 
 
 def _cluster_install_context(result_message: str = "", result_output: str = "", selected_nodes=(), cluster_id=None) -> dict:

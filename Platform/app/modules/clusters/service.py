@@ -73,9 +73,13 @@ def _grafana_admin_password() -> str:
 
 
 def _cluster_dict(cluster: InfrastructureCluster) -> dict[str, Any]:
+    master = next((server for server in cluster.servers if server.role == "Master"), None)
+    display_name = (
+        f"Cụm {master.name}" if master and cluster.name == cluster.id else cluster.name
+    )
     return {
         "id": cluster.id,
-        "name": cluster.name,
+        "name": display_name,
         "master_ip": cluster.master_ip,
         "master_internal_ip": cluster.master_internal_ip,
         "nodes": [
@@ -132,7 +136,7 @@ def create_cluster(
     # Tạo cluster record
     cluster = db.session.get(InfrastructureCluster, cluster_id)
     if cluster is None:
-        cluster = InfrastructureCluster(id=cluster_id, name=cluster_id)
+        cluster = InfrastructureCluster(id=cluster_id, name=f"Cụm {master_server.name}"[:120])
         db.session.add(cluster)
     cluster.master_ip = master_server.management_ip
     cluster.master_internal_ip = master_ip
@@ -153,8 +157,11 @@ def create_cluster(
 
 def _safe_host_alias(server: dict[str, Any]) -> str:
     raw = server.get("id") or server.get("name") or server.get("ip", "node")
-    safe = "".join(ch.lower() if ch.isalnum() else "-" for ch in str(raw)).strip("-")
-    return safe or "node"
+    def normalize(value: object) -> str:
+        safe = "".join(ch.lower() if ch.isascii() and ch.isalnum() else "-" for ch in str(value))
+        return re.sub(r"-+", "-", safe).strip("-")[:63].rstrip("-")
+
+    return normalize(raw) or normalize(server.get("ip", "")) or "node"
 
 
 def _server_inventory_line(server: dict[str, Any]) -> str:
@@ -193,7 +200,10 @@ def build_cluster_inventory(
         except ValueError as exc:
             return False, str(exc), ""
         seen_node_ips.update(node.internal_ip or node.management_ip for node in cluster.servers)
-        seen_aliases.add(_safe_host_alias(master))
+        seen_aliases.update(
+            _safe_host_alias({"id": member.id, "ip": member.management_ip})
+            for member in cluster.servers
+        )
 
     for node in selected_nodes:
         server_id = node.get("server_id", "").strip()
@@ -454,12 +464,14 @@ def _install_kubernetes(selected_nodes, sudo_password, inventory_path, *, cluste
             if completed.returncode == 0:
                 if cluster_id:
                     _register_workers(selected_nodes, cluster_id)
-                    return True, f"Đã thêm {len(selected_nodes)} Worker vào cụm {cluster_id}.", output
+                    cluster = db.session.get(InfrastructureCluster, cluster_id)
+                    return True, f"Đã thêm {len(selected_nodes)} Worker vào {_cluster_dict(cluster)['name']}.", output
                 kube_msg = _sync_kubeconfig_to_host(selected_nodes)
 
                 # Tạo cluster record và gán cluster_id cho các server
                 cluster_id = create_cluster(selected_nodes)
-                cluster_msg = f"Đã tạo cluster {cluster_id} và gán cho {len(selected_nodes)} server."
+                cluster = db.session.get(InfrastructureCluster, cluster_id)
+                cluster_msg = f"Đã tạo {_cluster_dict(cluster)['name']} với {len(selected_nodes)} máy chủ."
 
                 full_msg = "\n".join(
                     part for part in [

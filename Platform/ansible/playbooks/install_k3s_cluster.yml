@@ -77,6 +77,7 @@
         INSTALL_K3S_VERSION="{{ k3s_version }}" \
         K3S_TOKEN="{{ k3s_token }}" \
         sh -s - server \
+          --node-name "{{ inventory_hostname }}" \
           --write-kubeconfig-mode 644 \
           --node-ip "{{ k3s_node_ip | default(ansible_host) }}" \
           --advertise-address "{{ k3s_node_ip | default(ansible_host) }}" \
@@ -120,7 +121,7 @@
         INSTALL_K3S_VERSION="{{ k3s_version }}" \
         K3S_URL="{{ k3s_server_url }}" \
         K3S_TOKEN="{{ k3s_token }}" \
-        sh -s - agent --node-ip "{{ k3s_node_ip | default(ansible_host) }}" --flannel-iface "{{ flannel_iface | default('enp0s8') }}"
+        sh -s - agent --node-name "{{ inventory_hostname }}" --node-ip "{{ k3s_node_ip | default(ansible_host) }}" --flannel-iface "{{ flannel_iface | default('enp0s8') }}"
       args:
         creates: /etc/systemd/system/k3s-agent.service
 
