@@ -12,12 +12,14 @@ import subprocess
 import tempfile
 import time
 import uuid
+import xml.etree.ElementTree as ET
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from app.config import BASE_DIR
 from app.json_store import mask_secrets
+from app.log_format import clean_log, summarize_build_failure
 from app.registry_credentials import resolve_registry_credential
 
 BUILD_DIR = BASE_DIR / "app" / "data" / "builds"
@@ -1066,26 +1068,98 @@ def build_docker_image(
 
     context = build_context or work_dir
     generated_dockerfile = None
+    temporary_context = None
+    build_directory = context
     if dockerfile and dockerfile.is_file():
-        generated_dockerfile = _maven_build_dockerfile(dockerfile, context)
+        generated = _maven_build_dockerfile(dockerfile, context, work_dir)
+        if generated:
+            generated_dockerfile, build_directory, temporary_context = generated
 
     selected_dockerfile = generated_dockerfile or dockerfile
     if selected_dockerfile and selected_dockerfile.exists():
         args.extend(["-f", str(selected_dockerfile)])
 
-    args.extend(["-t", image_tag, str(context)])
+    args.extend(["-t", image_tag, str(build_directory)])
 
     try:
         success, output = _run_command(args, cwd=work_dir, timeout=timeout)
     finally:
         if generated_dockerfile:
             generated_dockerfile.unlink(missing_ok=True)
+        if temporary_context:
+            shutil.rmtree(temporary_context, ignore_errors=True)
+    output = clean_log(output)
     if generated_dockerfile:
         output = "Maven: tự biên dịch JAR trong Docker trước khi tạo image.\n" + output
     return success, output
 
 
-def _maven_build_dockerfile(dockerfile: Path, context: Path) -> Path | None:
+def _maven_local_dependencies(context: Path, repository_root: Path) -> list[Path]:
+    """Return sibling Maven modules required by this service, in build order."""
+    context = context.resolve()
+    repository_root = repository_root.resolve()
+    if context == repository_root or repository_root not in context.parents:
+        return []
+
+    def module_info(directory: Path):
+        try:
+            root = ET.parse(directory / "pom.xml").getroot()
+        except (ET.ParseError, OSError):
+            return None
+        namespace = "{http://maven.apache.org/POM/4.0.0}" if root.tag.startswith("{") else ""
+        parent = root.find(f"{namespace}parent")
+
+        def value(element, name):
+            return (element.findtext(f"{namespace}{name}") or "").strip() if element is not None else ""
+
+        coordinates = (
+            value(root, "groupId") or value(parent, "groupId"),
+            value(root, "artifactId"),
+            value(root, "version") or value(parent, "version"),
+        )
+        dependencies = {
+            (value(dependency, "groupId"), value(dependency, "artifactId"), value(dependency, "version"))
+            for dependency in root.findall(f"{namespace}dependencies/{namespace}dependency")
+        }
+        return coordinates, dependencies
+
+    modules = {}
+    for sibling in context.parent.iterdir():
+        try:
+            if not sibling.is_dir() or not (sibling / "pom.xml").is_file():
+                continue
+        except OSError:
+            continue
+        info = module_info(sibling)
+        if info:
+            modules[info[0]] = (sibling, info[1])
+
+    target = module_info(context)
+    if target is None:
+        return []
+    ordered = []
+    visited = set()
+
+    def visit(coordinates):
+        if coordinates in visited:
+            return
+        visited.add(coordinates)
+        for dependency in modules.get(coordinates, (None, ()))[1]:
+            if dependency in modules:
+                visit(dependency)
+        module = modules.get(coordinates)
+        if module and module[0] != context:
+            ordered.append(module[0])
+
+    for dependency in target[1]:
+        if dependency in modules:
+            visit(dependency)
+    return ordered
+
+
+def _maven_build_dockerfile(
+    dockerfile: Path, context: Path, repository_root: Path
+) -> tuple[Path, Path, Path | None] | None:
     """Build an uncommitted Maven JAR for Dockerfiles that copy target/*.jar.
 
     The generated Dockerfile lives outside the build context and is discarded
@@ -1098,21 +1172,43 @@ def _maven_build_dockerfile(dockerfile: Path, context: Path) -> Path | None:
     if not copy_jar.search(content):
         return None
 
+    local_dependencies = _maven_local_dependencies(context, repository_root)
+    temporary_context = None
+    build_context = context
+    if local_dependencies:
+        temporary_context = Path(tempfile.mkdtemp(prefix="platform-maven-context-"))
+        try:
+            for module in [*local_dependencies, context]:
+                shutil.copytree(
+                    module, temporary_context / module.name, symlinks=True,
+                    ignore=shutil.ignore_patterns(".git", "node_modules", "target"),
+                )
+        except OSError:
+            shutil.rmtree(temporary_context, ignore_errors=True)
+            raise
+        build_context = temporary_context
+    module_prefix = f"{context.name}/" if local_dependencies else ""
+
     def use_built_jar(match: re.Match[str]) -> str:
-        return f"COPY --from=platform-maven-build /platform-build/{match.group(1)} {match.group(2)}"
+        return f"COPY --from=platform-maven-build /platform-build/{module_prefix}{match.group(1)} {match.group(2)}"
 
     transformed = copy_jar.sub(use_built_jar, content)
     builder = (
         "FROM maven:3.9-eclipse-temurin-21 AS platform-maven-build\n"
         "WORKDIR /platform-build\n"
         "COPY . .\n"
-        "RUN mvn -B -DskipTests package\n\n"
+    )
+    for dependency in local_dependencies:
+        builder += f"RUN mvn -B -f {dependency.name}/pom.xml -DskipTests install\n"
+    builder += (
+        f"RUN mvn -B -f {context.name}/pom.xml -DskipTests package\n\n"
+        if local_dependencies else "RUN mvn -B -DskipTests package\n\n"
     )
     with tempfile.NamedTemporaryFile(
         mode="w", suffix=".Dockerfile", prefix="platform-maven-", encoding="utf-8", delete=False
     ) as generated:
         generated.write(builder + transformed)
-        return Path(generated.name)
+        return Path(generated.name), build_context, temporary_context
 
 
 def push_docker_image(
@@ -1428,11 +1524,12 @@ def build_from_github(
         build_outputs[service_name] = build_output
         if not build_success:
             pipeline_run["build_outputs"] = build_outputs
+            failure_summary = summarize_build_failure(service_name, build_output)
             _update_stage(
                 pipeline_run, "BUILD", "Failed",
-                f"Docker build failed for {service_name}:\n{build_output[-3000:]}",
+                failure_summary,
             )
-            add_activity(application, "PIPELINE", f"BUILD thất bại cho {service_name}: {build_output[-500:]}", "Failed")
+            add_activity(application, "PIPELINE", failure_summary, "Failed")
             _save_pipeline_run(pipeline_run)
             return pipeline_run
 

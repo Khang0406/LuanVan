@@ -426,18 +426,20 @@ def test_sudo_nopasswd(server_id: str) -> tuple[bool, str]:
         "target",
         "-i",
         str(inventory_file),
-        "-b",
         "-m",
         "command",
         "-a",
-        "whoami",
+        "sudo -k -n whoami",
         "-o",
     ]
 
     try:
         completed = subprocess.run(command, capture_output=True, text=True, timeout=25, check=False)
         raw_output = (completed.stdout + completed.stderr).strip()
-        success = completed.returncode == 0 and "root" in raw_output
+        # -k ignores cached sudo credentials; -n fails instead of asking for a
+        # password. Run without Ansible become so this checks the SSH user's
+        # effective NOPASSWD permission, not Ansible's password configuration.
+        success = completed.returncode == 0 and "root" in completed.stdout
     except FileNotFoundError:
         success = False
         raw_output = "Không tìm thấy lệnh Ansible trên máy chạy Platform. Cài Ansible hoặc chạy Platform bằng WSL."

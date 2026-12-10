@@ -617,7 +617,7 @@ def _run_pipeline(pipeline_run: dict[str, Any]) -> None:
     verify_timeout = int(application.get("verify_timeout_seconds", 180))
     _update_stage(
         pipeline_run, "VERIFY", "Running",
-        f"Verifying rollout, replicas, pod/container readiness, Services and health (timeout={verify_timeout}s)...",
+        f"Đang kiểm tra Pod, Service và health check (tối đa {verify_timeout} giây)...",
     )
     verify_ok, verify_message, verify_details = verify_application(
         application, timeout_seconds=verify_timeout
@@ -638,7 +638,7 @@ def _run_pipeline(pipeline_run: dict[str, Any]) -> None:
     else:
         _update_stage(pipeline_run, "VERIFY", "Failed", verify_message)
         add_activity(application, "PIPELINE",
-            f"VERIFY failed: {verify_message}", "Failed")
+            f"Xác minh triển khai thất bại: {verify_message}", "Failed")
         pipeline_run["status"] = "Failed"
 
     pipeline_run["finished_at"] = _now()

@@ -51,7 +51,7 @@
   </div>
 </form>
 <p class="small text-muted">Giá trị secret được masking trước khi ghi Job/Audit hoặc hiển thị.</p>
-{% set pod_output = logs or 'Chưa lấy được log từ Kubernetes.' %}
+{% set pod_output = (logs or 'Chưa lấy được log từ Kubernetes.') | clean_log %}
 {% set pod_lines = pod_output.split('\n') %}
 <pre class="log-panel" data-log-output data-log-source="pod-log-source" data-page-size="20">{{ pod_lines[-20:]|join('\n') }}</pre>
 <script type="application/json" id="pod-log-source">{{ pod_output|tojson }}</script>

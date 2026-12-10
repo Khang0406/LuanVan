@@ -13,6 +13,7 @@ from .extensions import limiter, mail, security as identity_security
 from .models import SecurityRole, User
 from .observability import register_http_observability
 from .security import generate_csrf_token, validate_csrf
+from .log_format import clean_log, pipeline_stage_message, short_cluster_name, translate_kubectl_error
 from .modules.auth.admin import admin_bp
 from .modules.auth.routes import auth_bp
 from .modules.projects.routes import projects_bp
@@ -86,6 +87,10 @@ def create_app(config_class=Config):
     register_http_observability(app)
     app.before_request(validate_csrf)
     app.jinja_env.globals["csrf_token"] = generate_csrf_token
+    app.jinja_env.filters["clean_log"] = clean_log
+    app.jinja_env.filters["pipeline_stage_message"] = pipeline_stage_message
+    app.jinja_env.filters["translate_kubectl_error"] = translate_kubectl_error
+    app.jinja_env.filters["short_cluster_name"] = short_cluster_name
 
     app.register_blueprint(ui_bp)
     app.register_blueprint(auth_bp)

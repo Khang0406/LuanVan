@@ -96,9 +96,10 @@
           {% endif %}
         </div>
         {% if server.last_output %}
-          {% set server_lines = server.last_output.split('\n') %}
+          {% set server_output = server.last_output | clean_log %}
+          {% set server_lines = server_output.split('\n') %}
           <pre class="log-panel mb-0" data-log-output data-log-source="server-log-source" data-page-size="20">{{ server_lines[-20:]|join('\n') }}</pre>
-          <script type="application/json" id="server-log-source">{{ server.last_output|tojson }}</script>
+          <script type="application/json" id="server-log-source">{{ server_output|tojson }}</script>
         {% else %}
           <p class="text-muted">Chưa có output kiểm tra nào. Bấm một trong các nút Test/Bootstrap ở bên trái để kiểm tra kết nối tới server này.</p>
         {% endif %}

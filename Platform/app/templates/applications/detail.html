@@ -92,21 +92,22 @@
   </div>
 
   <div class="col-lg-8">
-    <div class="card soft-card mb-4" id="pipeline">
+    <div class="card soft-card mb-4" id="pipeline"{% if latest_pipeline %} data-pipeline-live data-run-id="{{ latest_pipeline.id }}"{% endif %}>
       <div class="card-body p-4">
         <div class="d-flex justify-content-between align-items-center mb-3">
           <h5 class="mb-0">Quy trình CI/CD</h5>
+          {% if latest_pipeline %}<span data-run-status data-status="{{ latest_pipeline.status }}" class="badge text-bg-{{ 'success' if latest_pipeline.status == 'Success' else ('danger' if latest_pipeline.status == 'Failed' else 'info') }}">{{ {'Success': 'Thành công', 'Failed': 'Thất bại', 'Running': 'Đang chạy', 'Queued': 'Đang chờ', 'Interrupted': 'Bị gián đoạn', 'DevelopmentFallback': 'Dự phòng thử nghiệm'}.get(latest_pipeline.status, latest_pipeline.status) }}</span>{% endif %}
           <a class="btn btn-outline-primary btn-sm" href="{{ url_for('ui.application_pipeline_history', application_id=app.id) }}">Lịch sử Pipeline</a>
         </div>
         <div class="row g-3">
           {% for step in pipeline_steps %}
-          <div class="col-md-6">
+          <div class="col-md-6" data-stage-name="{{ step.name }}">
             <div class="border rounded p-3 h-100">
               <div class="d-flex justify-content-between align-items-center">
                 <strong>{{ loop.index }}. {{ step.name }}</strong>
-                <span class="badge text-bg-{{ 'success' if step.status == 'Done' else ('danger' if step.status == 'Failed' else ('warning' if step.status in ['Pending','Planned','Waiting'] else 'info')) }}">{{ step.status }}</span>
+                <span data-stage-status class="badge text-bg-{{ 'success' if step.status == 'Done' else ('danger' if step.status == 'Failed' else ('warning' if step.status in ['Pending','Planned','Waiting'] else 'info')) }}">{{ {'Done': 'Hoàn tất', 'Failed': 'Thất bại', 'Pending': 'Đang chờ', 'Planned': 'Đã lên kế hoạch', 'Waiting': 'Chờ xử lý', 'Running': 'Đang chạy', 'Skipped': 'Đã bỏ qua', 'Interrupted': 'Bị gián đoạn'}.get(step.status, step.status) }}</span>
               </div>
-              <p class="text-muted small mb-0 mt-2">{{ step.note }}</p>
+              <p data-stage-message class="text-muted small mb-0 mt-2" style="white-space: pre-line; overflow-wrap: anywhere;">{{ step | pipeline_stage_message(latest_pipeline or {}) }}</p>
             </div>
           </div>
           {% endfor %}
@@ -461,4 +462,5 @@ function fetchManifest() {
 })();
 {% endif %}
 </script>
+<script src="{{ url_for('static', filename='js/pipeline-live.js') }}" defer></script>
 {% endblock %}

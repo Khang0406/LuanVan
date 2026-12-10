@@ -13,6 +13,7 @@ Usage:
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from time import monotonic
 from typing import Any
@@ -29,6 +30,16 @@ _DEFAULT_GRAFANA_PORT = 30300
 
 _cached_grafana_url: str = ""
 _cached_grafana_ts: float = 0.0
+
+
+def grafana_admin_auth() -> tuple[str, str] | None:
+    """Return the platform-managed Grafana credential without creating one."""
+    from app.modules.clusters.service import GRAFANA_PASSWORD_PATH
+
+    password = os.getenv("GRAFANA_ADMIN_PASSWORD", "").strip()
+    if not password and GRAFANA_PASSWORD_PATH.is_file():
+        password = GRAFANA_PASSWORD_PATH.read_text(encoding="utf-8").strip()
+    return ("admin", password) if password else None
 
 
 def resolve_grafana_url() -> str:
@@ -291,13 +302,14 @@ class GrafanaClient:
         self.api_key = api_key or Config.GRAFANA_API_KEY
         self.timeout = timeout
         self._session = requests.Session()
-        self._session.headers.update(
-            {
-                "Accept": "application/json",
-                "Content-Type": "application/json",
-                "Authorization": f"Bearer {self.api_key}",
-            }
-        )
+        self._session.headers.update({
+            "Accept": "application/json",
+            "Content-Type": "application/json",
+        })
+        if self.api_key:
+            self._session.headers["Authorization"] = f"Bearer {self.api_key}"
+        else:
+            self._session.auth = grafana_admin_auth()
         self._health_ok: bool | None = None
         self._health_ts: float = 0.0
 
@@ -498,10 +510,11 @@ def get_grafana_client() -> GrafanaClient:
 def get_grafana_embed_url() -> str | None:
     """Return iframe-ready Grafana URL, or None if Grafana is not reachable.
 
-    Does NOT require API key — dashboard is provisioned via ConfigMap
-    at deploy time (see ``k8s_manifests.grafana_deployment()``).
+    Restore the built-in dashboard if Grafana lost its provisioned copy.
     """
     client = get_grafana_client()
     if not client.is_available():
         return None
+    if client.get_dashboard_by_uid("cluster-overview") is None:
+        return client.ensure_cluster_overview()
     return client.proxy_embed_url("cluster-overview")

@@ -57,7 +57,7 @@
               <tr>
                 <td><strong>{{ step.name or step.step }}</strong></td>
                 <td><span class="badge text-bg-{{ 'success' if step.status in ['Done','Success'] else ('danger' if step.status == 'Failed' else ('warning' if step.status in ['Waiting','Skipped'] else 'info')) }}">{{ step.status }}</span></td>
-                <td class="small">{{ step.message or step.note }}</td>
+                <td class="small" style="white-space: pre-line; overflow-wrap: anywhere;">{{ (step.message or step.note) | translate_kubectl_error }}</td>
                 <td class="small text-muted">{{ step.started_at or '' }}{% if step.finished_at %} → {{ step.finished_at }}{% endif %}</td>
               </tr>
               {% endfor %}
@@ -67,7 +67,7 @@
         {% endif %}
 
         {% if selected_job.command %}<div class="small text-muted mb-2">$ {{ selected_job.command }}</div>{% endif %}
-        {% set job_output = selected_job.output or selected_job.message or 'Job chưa có output.' %}
+        {% set job_output = (selected_job.output or selected_job.message or 'Job chưa có output.') | translate_kubectl_error %}
         {% set job_lines = job_output.split('\n') %}
         <pre class="log-panel" data-log-output data-log-source="job-output-source" data-page-size="20">{{ job_lines[-20:]|join('\n') }}</pre>
         <script type="application/json" id="job-output-source">{{ job_output|tojson }}</script>

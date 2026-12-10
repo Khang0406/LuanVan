@@ -92,11 +92,8 @@ def load_clusters() -> list[dict[str, Any]]:
 
 def create_cluster(selected_nodes: list[dict[str, str]], name: str | None = None) -> str:
     """
-    Tạo một cluster mới và gán cluster_id cho tất cả server được chọn.
-    Trả về cluster_id vừa tạo.
+    Tạo cụm với ID ngắn hoặc dùng lại ID của master khi cài lại.
     """
-    cluster_id = name or f"cluster-{datetime.now().strftime('%y%m%d%H%M%S')}"
-
     # Tìm node master để lấy IP
     master_ip = ""
     selected_servers: list[tuple[InfrastructureServer, str]] = []
@@ -113,6 +110,14 @@ def create_cluster(selected_nodes: list[dict[str, str]], name: str | None = None
         raise ValueError("Cluster cần ít nhất một master hợp lệ.")
 
     master_server = next(server for server, role in selected_servers if role == "Master")
+    if name:
+        cluster_id = name
+    elif master_server.cluster_id and db.session.get(InfrastructureCluster, master_server.cluster_id):
+        cluster_id = master_server.cluster_id
+    else:
+        cluster_id = f"k3s-{secrets.token_hex(3)}"
+        while db.session.get(InfrastructureCluster, cluster_id):
+            cluster_id = f"k3s-{secrets.token_hex(3)}"
 
     # Tạo cluster record
     cluster = db.session.get(InfrastructureCluster, cluster_id)
@@ -266,11 +271,11 @@ def install_kubernetes(selected_nodes: list[dict[str, str]], sudo_password: str 
 
                 # Tạo cluster record và gán cluster_id cho các server
                 cluster_id = create_cluster(selected_nodes)
-                cluster_msg = f"Đã tạo cluster {cluster_id} và gán cho {len(selected_nodes)} server."
+                cluster_msg = f"Cụm {cluster_id}: {len(selected_nodes)} node."
 
                 full_msg = "\n".join(
                     part for part in [
-                        "Cài đặt Kubernetes/K3s bằng Ansible thành công.",
+                        "Cài K3s thành công.",
                         kube_msg,
                         cluster_msg,
                     ] if part

@@ -400,7 +400,7 @@ def cluster_install_submit():
         {"name": "ANSIBLE", "status": "Done" if success else "Failed", "message": message, "started_at": "", "finished_at": ""},
         {"name": "KUBECONFIG", "status": "Done" if success else "Skipped", "message": "Sync kubeconfig sau khi cài thành công", "started_at": "", "finished_at": ""},
     ]
-    record_completed_job("K3s", "Cài Kubernetes/K3s bằng Ansible", "cluster", success, output or message, command="ansible-playbook install_k3s_cluster.yml", steps=steps)
+    record_completed_job("K3s", "Cài K3s", "cluster", success, output or message, command="ansible-playbook install_k3s_cluster.yml", steps=steps)
     record_audit("CLUSTER_INSTALL", "cluster", _result_label(success), message, metadata={"nodes": selected_nodes})
     flash(message, "success" if success else "danger")
     return render_template("clusters/install.html", **_cluster_install_context(message, output))
@@ -1677,16 +1677,28 @@ def monitoring_proxy_prometheus(rest=""):
 def _proxy_to_grafana(target_path: str, _redirects: int = 0) -> Any:
     """Forward a request to Grafana and return a Flask Response.
 
-    Handles headers, cookies, binary content, and redirects.
+    Authenticate server-side so the Admin dashboard needs no second login.
     """
     from flask import Response
 
     import requests as _requests
 
-    from app.modules.monitoring.grafana import resolve_grafana_url
+    from app.modules.monitoring.grafana import grafana_admin_auth, resolve_grafana_url
 
     if _redirects > 5:
         return Response("Too many Grafana redirects", status=502)
+
+    # Grafana uses a platform-managed admin credential, but the proxy exposes
+    # only dashboard reads and datasource queries to signed-in platform Admins.
+    if request.method not in {"GET", "HEAD"} and not (
+        request.method == "POST"
+        and target_path in {"/grafana/api/ds/query", "/grafana/api/tsdb/query"}
+    ):
+        return Response("Grafana proxy chỉ hỗ trợ xem dashboard.", status=405)
+
+    auth = grafana_admin_auth()
+    if not auth:
+        return Response("Chưa cấu hình xác thực Grafana cho proxy.", status=503)
 
     graf_url = resolve_grafana_url()
     qs = request.query_string.decode()
@@ -1697,8 +1709,7 @@ def _proxy_to_grafana(target_path: str, _redirects: int = 0) -> Any:
     forward_headers = {
         k: v for k, v in request.headers.items()
         if k.lower() in ("accept", "accept-encoding", "accept-language",
-                         "content-type", "user-agent",
-                         "x-requested-with", "cookie")
+                         "content-type", "user-agent", "x-requested-with")
     }
 
     try:
@@ -1706,6 +1717,7 @@ def _proxy_to_grafana(target_path: str, _redirects: int = 0) -> Any:
             method=request.method,
             url=target,
             headers=forward_headers,
+            auth=auth,
             data=request.get_data() or None,
             allow_redirects=False,
             timeout=30,
@@ -1727,9 +1739,6 @@ def _proxy_to_grafana(target_path: str, _redirects: int = 0) -> Any:
                     location = f"/grafana{location}"
                 response.headers["Location"] = location
 
-        for key, val in resp.headers.items():
-            if key.lower() in ("set-cookie",):
-                response.headers[key] = val
         return response
     except _requests.RequestException as e:
         current_app.logger.error("Grafana proxy error: %s", e)

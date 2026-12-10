@@ -19,19 +19,17 @@
 
 <div data-log-pager data-page-size="20">
 {% for run in runs %}
-<div data-log-entry{% if loop.index > 20 %} hidden{% endif %} class="card soft-card mb-4">
+<div data-log-entry data-pipeline-live data-run-id="{{ run.id }}"{% if loop.index > 20 %} hidden{% endif %} class="card soft-card mb-4">
   <div class="card-header d-flex justify-content-between align-items-center">
     <div>
       <strong>{{ run.id }}</strong>
       <span class="text-muted ms-2">{{ run.created_at }}</span>
     </div>
-    <span class="badge text-bg-{{ 'success' if run.status == 'Success' else ('danger' if run.status == 'Failed' else 'info') }}">{{ {'Success': 'Thành công', 'Failed': 'Thất bại', 'Running': 'Đang chạy', 'Queued': 'Đang chờ', 'Interrupted': 'Bị gián đoạn', 'DevelopmentFallback': 'Dự phòng thử nghiệm'}.get(run.status, run.status) }}</span>
-    {% if run.status in ['Failed', 'Interrupted'] %}
-    {% if has_project_permission('deployment:execute') %}<form class="d-inline ms-2" method="post" action="{{ url_for('ui.application_pipeline_retry', application_id=app.id, pipeline_run_id=run.id) }}">
+    <span data-run-status data-status="{{ run.status }}" class="badge text-bg-{{ 'success' if run.status == 'Success' else ('danger' if run.status == 'Failed' else 'info') }}">{{ {'Success': 'Thành công', 'Failed': 'Thất bại', 'Running': 'Đang chạy', 'Queued': 'Đang chờ', 'Interrupted': 'Bị gián đoạn', 'DevelopmentFallback': 'Dự phòng thử nghiệm'}.get(run.status, run.status) }}</span>
+    {% if has_project_permission('deployment:execute') %}<form data-pipeline-retry class="ms-2" method="post" action="{{ url_for('ui.application_pipeline_retry', application_id=app.id, pipeline_run_id=run.id) }}"{% if run.status not in ['Failed', 'Interrupted'] %} hidden{% endif %}>
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <button class="btn btn-outline-warning btn-sm" type="submit">Chạy lại</button>
     </form>{% endif %}
-    {% endif %}
   </div>
   <div class="card-body p-3">
     <div class="small mb-3">
@@ -52,13 +50,13 @@
         </thead>
         <tbody>
           {% for stage in run.stages %}
-          <tr>
+          <tr data-stage-name="{{ stage.name }}">
             <td><strong>{{ stage.name }}</strong></td>
             <td>
-              <span class="badge text-bg-{{ 'success' if stage.status == 'Done' else ('danger' if stage.status == 'Failed' else ('warning' if stage.status in ['Pending','Planned','Waiting'] else ('info' if stage.status == 'Running' else 'secondary'))) }}">{{ {'Done': 'Hoàn tất', 'Failed': 'Thất bại', 'Pending': 'Đang chờ', 'Planned': 'Đã lên kế hoạch', 'Waiting': 'Chờ xử lý', 'Running': 'Đang chạy', 'Skipped': 'Đã bỏ qua', 'Interrupted': 'Bị gián đoạn'}.get(stage.status, stage.status) }}</span>
+              <span data-stage-status class="badge text-bg-{{ 'success' if stage.status == 'Done' else ('danger' if stage.status == 'Failed' else ('warning' if stage.status in ['Pending','Planned','Waiting'] else ('info' if stage.status == 'Running' else 'secondary'))) }}">{{ {'Done': 'Hoàn tất', 'Failed': 'Thất bại', 'Pending': 'Đang chờ', 'Planned': 'Đã lên kế hoạch', 'Waiting': 'Chờ xử lý', 'Running': 'Đang chạy', 'Skipped': 'Đã bỏ qua', 'Interrupted': 'Bị gián đoạn'}.get(stage.status, stage.status) }}</span>
             </td>
-            <td class="small">{{ stage.message }}</td>
-            <td class="small text-muted">
+            <td data-stage-message class="small" style="white-space: pre-line; overflow-wrap: anywhere;">{{ stage | pipeline_stage_message(run) }}</td>
+            <td data-stage-time class="small text-muted">
               {% if stage.started_at %}
                 {{ stage.started_at }}
                 {% if stage.finished_at %}
@@ -78,3 +76,4 @@
 {% endfor %}
 </div>
 {% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/pipeline-live.js') }}" defer></script>{% endblock %}

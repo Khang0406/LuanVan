@@ -10,6 +10,7 @@ from app.modules.applications.service import add_activity, save_application
 from app.modules.deployments.manifest import write_manifest
 from app.modules.pipeline.build import _get_registry_config, _has_valid_registry_credentials
 from app.json_store import mask_secrets
+from app.log_format import translate_kubectl_error
 from app.secret_store import get_secret_map
 
 
@@ -187,6 +188,56 @@ data:
     return success, "imagePullSecret applied" if success else output
 
 
+def _rollout_pod_diagnostic(namespace: str, workload_name: str, port: int) -> str:
+    """Include the Pod's current failure reason when a rollout times out."""
+    pods_ok, pods_output = run_kubectl(
+        ["get", "pods", "-n", namespace, "-l", f"app.kubernetes.io/name={workload_name}", "-o", "json"],
+        timeout=15,
+    )
+    if not pods_ok:
+        return ""
+    try:
+        pods = json.loads(pods_output).get("items", [])
+    except (json.JSONDecodeError, AttributeError):
+        return ""
+    if not pods:
+        return "Chưa có Pod được tạo; kiểm tra sự kiện và quota của namespace."
+
+    pod = pods[0]
+    pod_name = pod.get("metadata", {}).get("name", workload_name)
+    statuses = pod.get("status", {}).get("containerStatuses") or []
+    for status in statuses:
+        waiting = status.get("state", {}).get("waiting") or {}
+        if waiting.get("reason"):
+            reason = waiting["reason"]
+            detail = waiting.get("message", "")
+            return f"Pod {pod_name}: {reason}" + (f" — {detail[:240]}" if detail else ".")
+
+    events_ok, events_output = run_kubectl(
+        ["get", "events", "-n", namespace, "--field-selector", f"involvedObject.name={pod_name}", "-o", "json"],
+        timeout=15,
+    )
+    if events_ok:
+        try:
+            warnings = [
+                event for event in json.loads(events_output).get("items", [])
+                if event.get("type") == "Warning"
+            ]
+        except (json.JSONDecodeError, AttributeError):
+            warnings = []
+        if warnings:
+            recent = max(
+                warnings,
+                key=lambda event: event.get("lastTimestamp") or event.get("eventTime") or "",
+            )
+            detail = translate_kubectl_error(recent.get("message", ""))
+            hint = f" Kiểm tra cổng container/probe {port}." if "kết nối bị từ chối" in detail else ""
+            return f"Pod {pod_name}: {detail[:350]}{hint}"
+
+    restart_count = sum(int(item.get("restartCount", 0) or 0) for item in statuses)
+    return f"Pod {pod_name} chưa Ready; đã khởi động lại {restart_count} lần."
+
+
 def verify_application(
     application: dict[str, Any], timeout_seconds: int = 120
 ) -> tuple[bool, str, dict[str, Any]]:
@@ -254,7 +305,13 @@ def verify_application(
             timeout=per_service_timeout + 10,
         )
         if not rollout_ok:
-            errors.append(f"{name}: rollout thất bại: {rollout_output}")
+            diagnostic = _rollout_pod_diagnostic(
+                namespace, name, int(service.get("container_port", 80))
+            )
+            message = f"{name}: triển khai chưa sẵn sàng: {translate_kubectl_error(rollout_output)}"
+            if diagnostic:
+                message += f"\n{diagnostic}"
+            errors.append(message)
             details["services"].append(service_detail)
             continue
 
