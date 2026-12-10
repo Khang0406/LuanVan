@@ -127,7 +127,7 @@
           <tbody id="node-tbody">
           {% for node in nodes %}
           <tr>
-            <td><strong>{{ node.name }}</strong></td>
+            <td title="{{ node.name }}"><strong>{{ node.display_name or node.name }}</strong></td>
             <td>{{ (node.cpu_cores / 1000) | round(2) }} cores</td>
             <td>
               <div class="d-flex align-items-center">
@@ -361,6 +361,12 @@
     }
   }
 
+  function escapeHtml(value) {
+    return String(value == null ? '' : value).replace(/[&<>"']/g, function(char) {
+      return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[char];
+    });
+  }
+
   function updateDashboard(data) {
     // Summary
     if (data.summary) {
@@ -386,7 +392,7 @@
         var cpuClass = n.cpu_percent > 80 ? 'bg-danger' : 'bg-success';
         var memClass = n.memory_percent > 90 ? 'bg-danger' : n.memory_percent > 70 ? 'bg-warning' : 'bg-success';
         rows += '<tr>' +
-          '<td><strong>' + n.name + '</strong></td>' +
+          '<td title="' + escapeHtml(n.name) + '"><strong>' + escapeHtml(n.display_name || n.name) + '</strong></td>' +
           '<td>' + (n.cpu_cores / 1000).toFixed(2) + ' cores</td>' +
           '<td><div class="d-flex align-items-center"><div class="progress flex-grow-1 me-2" style="height:6px;">' +
           '<div class="progress-bar ' + cpuClass + '" style="width:' + n.cpu_percent + '%"></div></div>' +

@@ -62,6 +62,40 @@ def load_servers() -> list[dict[str, Any]]:
     ]
 
 
+def display_node_name(
+    node_name: str, servers: list[dict[str, Any]], *, host_ip: str = ""
+) -> str:
+    """Use an inventory machine name for a Kubernetes node shown in the UI."""
+    original = str(node_name or "").strip()
+    if not original:
+        return ""
+    for address in (str(host_ip or "").strip(), original):
+        if not address:
+            continue
+        matches = [
+            server for server in servers
+            if address in {server.get("internal_ip"), server.get("ip")}
+        ]
+        if len(matches) == 1:
+            return str(matches[0]["name"])
+
+    short_name = original.split(".", 1)[0]
+    matches = [
+        server for server in servers
+        if short_name.lower() in {
+            str(server.get("id") or "").lower(),
+            str(server.get("name") or "").lower(),
+        }
+    ]
+    if len(matches) == 1:
+        return str(matches[0]["name"])
+    try:
+        IPv4Address(original)
+    except AddressValueError:
+        return short_name if len(matches) == 0 else original
+    return original
+
+
 def _apply_server_values(server: InfrastructureServer, values: dict[str, Any]) -> None:
     server.name = str(values.get("name", server.name or "")).strip()
     server.management_ip = str(values.get("ip", server.management_ip or "")).strip()

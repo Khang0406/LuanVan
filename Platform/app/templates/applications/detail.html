@@ -186,7 +186,7 @@
               <tr>
                 <td><code>{{ pod.metadata.name }}</code></td>
                 <td>{{ pod.status.phase }}</td>
-                <td>{{ pod.spec.nodeName or '-' }}</td>
+                <td title="{{ pod.spec.nodeName or '' }}">{{ pod.display_node_name or '-' }}</td>
                 <td>{{ pod.metadata.creationTimestamp }}</td>
               </tr>
               {% else %}

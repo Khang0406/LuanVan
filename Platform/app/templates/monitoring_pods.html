@@ -13,7 +13,7 @@
       <td><code>{{ pod.name }}</code></td>
       <td><span class="badge text-bg-{{ 'success' if pod.phase == 'Running' else 'danger' if pod.phase == 'Failed' else 'warning' }}">{{ pod.phase_label }}</span></td>
       <td><span class="badge text-bg-{{ 'success' if pod.ready else 'warning' }}">{{ 'Sẵn sàng' if pod.ready else 'Chưa sẵn sàng' }}</span></td>
-      <td>{{ pod.node or 'Chưa được xếp lịch' }}</td><td>{{ pod.restarts }}</td>
+      <td title="{{ pod.node }}">{{ pod.node_display_name or 'Chưa được xếp lịch' }}</td><td>{{ pod.restarts }}</td>
       <td class="small" style="white-space:pre-wrap;word-break:break-word">{{ pod.reason or '-' }}</td>
       <td class="small">{{ pod.created_at or '-' }}</td>
       <td><a href="{{ url_for('ui.application_logs', application_id=application.id, pod=pod.name) }}">Mở nhật ký</a></td>

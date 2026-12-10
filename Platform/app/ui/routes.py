@@ -42,6 +42,7 @@ from app.modules.servers.service import (
     bootstrap_multiple_servers,
     bootstrap_sudo_nopasswd,
     delete_server,
+    display_node_name,
     find_server,
     load_servers,
     ping_scan_network,
@@ -619,6 +620,13 @@ def application_detail(application_id):
         )
     pipeline_steps = build_pipeline_steps(application)
     cluster_status = get_application_status(application)
+    server_inventory = load_servers()
+    for pod in cluster_status.get("pods", []):
+        pod["display_node_name"] = display_node_name(
+            (pod.get("spec") or {}).get("nodeName", ""),
+            server_inventory,
+            host_ip=(pod.get("status") or {}).get("hostIP", ""),
+        )
     deployment_runtime = {}
     for deployment in cluster_status.get("deployments", []):
         name = str(deployment.get("metadata", {}).get("name", ""))
@@ -1384,6 +1392,9 @@ def _get_monitoring_data(user: Any | None = None) -> dict[str, Any]:
                 nodes = node_metrics()
             except Exception:
                 pass
+        server_inventory = load_servers()
+        for node in nodes:
+            node["display_name"] = display_node_name(node.get("name", ""), server_inventory)
 
     # --- app metrics: Prometheus (kube-state-metrics) → kubectl ---
     app_metrics_list: list[dict[str, Any]] = []
@@ -1509,6 +1520,11 @@ def monitoring_application_pods(application_id):
     from app.modules.monitoring.pods import collect_application_pods
 
     observations = collect_application_pods(application)
+    server_inventory = load_servers()
+    for pod in observations["pods"]:
+        pod["node_display_name"] = display_node_name(
+            pod["node"], server_inventory, host_ip=pod.get("host_ip", "")
+        )
     return render_template(
         "monitoring_pods.html", application=application, **observations
     )

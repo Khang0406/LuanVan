@@ -54,6 +54,7 @@ def _pod_observation(pod: Mapping[str, Any]) -> dict[str, Any]:
         "phase_label": PHASE_LABELS.get(phase, phase),
         "ready": ready,
         "node": str((pod.get("spec") or {}).get("nodeName") or ""),
+        "host_ip": str(status.get("hostIP") or ""),
         "restarts": sum(int(container.get("restartCount") or 0) for container in containers),
         "reason": str(mask_secrets(_pod_reason(pod))),
         "created_at": str(metadata.get("creationTimestamp") or ""),
