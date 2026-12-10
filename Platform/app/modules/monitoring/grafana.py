@@ -13,6 +13,7 @@ Usage:
 
 from __future__ import annotations
 
+from copy import deepcopy
 import os
 from pathlib import Path
 from time import monotonic
@@ -101,7 +102,7 @@ CLUSTER_OVERVIEW_DASHBOARD = {
         "id": None,
         "uid": "cluster-overview",
         "title": "Cluster Overview",
-        "version": 2,
+        "version": 3,
         "timezone": "browser",
         "refresh": "30s",
         "templating": {
@@ -123,7 +124,7 @@ CLUSTER_OVERVIEW_DASHBOARD = {
                 "type": "timeseries",
                 "gridPos": {"h": 8, "w": 12, "x": 0, "y": 0},
                 "targets": [
-                    {"expr": "avg(rate(node_cpu_seconds_total{mode!=\"idle\"}[5m])) by (instance) * 100", "legendFormat": "{{instance}}", "refId": "A"}
+                    {"expr": "label_replace(avg(rate(node_cpu_seconds_total{mode!=\"idle\"}[5m])) by (instance) * 100, \"node_short\", \"$1\", \"instance\", \"([^.]+).*\")", "legendFormat": "{{node_short}}", "refId": "A"}
                 ],
             },
             {
@@ -132,7 +133,7 @@ CLUSTER_OVERVIEW_DASHBOARD = {
                 "type": "timeseries",
                 "gridPos": {"h": 8, "w": 12, "x": 12, "y": 0},
                 "targets": [
-                    {"expr": "(1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) * 100", "legendFormat": "{{instance}}", "refId": "A"}
+                    {"expr": "label_replace((1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) * 100, \"node_short\", \"$1\", \"instance\", \"([^.]+).*\")", "legendFormat": "{{node_short}}", "refId": "A"}
                 ],
             },
             {
@@ -150,7 +151,7 @@ CLUSTER_OVERVIEW_DASHBOARD = {
                 "type": "timeseries",
                 "gridPos": {"h": 8, "w": 12, "x": 12, "y": 8},
                 "targets": [
-                    {"expr": "(1 - node_filesystem_avail_bytes{fstype!=\"\",mountpoint=\"/\"} / node_filesystem_size_bytes{fstype!=\"\",mountpoint=\"/\"}) * 100", "legendFormat": "{{instance}}", "refId": "A"}
+                    {"expr": "label_replace((1 - node_filesystem_avail_bytes{fstype!=\"\",mountpoint=\"/\"} / node_filesystem_size_bytes{fstype!=\"\",mountpoint=\"/\"}) * 100, \"node_short\", \"$1\", \"instance\", \"([^.]+).*\")", "legendFormat": "{{node_short}}", "refId": "A"}
                 ],
             },
             {
@@ -159,7 +160,7 @@ CLUSTER_OVERVIEW_DASHBOARD = {
                 "type": "timeseries",
                 "gridPos": {"h": 8, "w": 12, "x": 0, "y": 16},
                 "targets": [
-                    {"expr": "sum(rate(node_network_receive_bytes_total[5m])) by (instance)", "legendFormat": "{{instance}} recv", "refId": "A"}
+                    {"expr": "label_replace(sum(rate(node_network_receive_bytes_total[5m])) by (instance), \"node_short\", \"$1\", \"instance\", \"([^.]+).*\")", "legendFormat": "{{node_short}} recv", "refId": "A"}
                 ],
             },
             {
@@ -168,7 +169,7 @@ CLUSTER_OVERVIEW_DASHBOARD = {
                 "type": "timeseries",
                 "gridPos": {"h": 8, "w": 12, "x": 12, "y": 16},
                 "targets": [
-                    {"expr": "sum(rate(node_network_transmit_bytes_total[5m])) by (instance)", "legendFormat": "{{instance}} send", "refId": "A"}
+                    {"expr": "label_replace(sum(rate(node_network_transmit_bytes_total[5m])) by (instance), \"node_short\", \"$1\", \"instance\", \"([^.]+).*\")", "legendFormat": "{{node_short}} send", "refId": "A"}
                 ],
             },
             {
@@ -453,6 +454,28 @@ class GrafanaClient:
             return result["dashboard"]
         return None
 
+    def sync_cluster_node_labels(self, dashboard: dict[str, Any]) -> bool:
+        """Update only built-in node panels, preserving other dashboard edits."""
+        desired = {
+            panel["id"]: panel["targets"][0]
+            for panel in CLUSTER_OVERVIEW_DASHBOARD["dashboard"]["panels"]
+            if panel["id"] in {1, 2, 4, 5, 6}
+        }
+        updated = deepcopy(dashboard)
+        changed = False
+        for panel in updated.get("panels", []):
+            target = desired.get(panel.get("id"))
+            if target is None or not panel.get("targets"):
+                continue
+            current = panel["targets"][0]
+            for field in ("expr", "legendFormat"):
+                if current.get(field) != target[field]:
+                    current[field] = target[field]
+                    changed = True
+        if not changed:
+            return True
+        return self.import_dashboard("cluster-overview", updated)
+
     # ------------------------------------------------------------------
     # iframe embedding
     # ------------------------------------------------------------------
@@ -515,6 +538,8 @@ def get_grafana_embed_url() -> str | None:
     client = get_grafana_client()
     if not client.is_available():
         return None
-    if client.get_dashboard_by_uid("cluster-overview") is None:
+    dashboard = client.get_dashboard_by_uid("cluster-overview")
+    if dashboard is None:
         return client.ensure_cluster_overview()
+    client.sync_cluster_node_labels(dashboard)
     return client.proxy_embed_url("cluster-overview")
