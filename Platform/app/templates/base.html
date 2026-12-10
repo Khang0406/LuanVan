@@ -20,7 +20,7 @@
       <a class="nav-link{{ ' active' if request.path == url_for('dashboard') else '' }}" href="{{ url_for('dashboard') }}">Tổng quan</a>
       {% if current_user.is_authenticated and current_user.is_admin %}
       <a class="nav-link{{ ' active' if request.path.startswith('/servers') else '' }}" href="{{ url_for('ui.servers') }}">Máy chủ</a>
-      <a class="nav-link{{ ' active' if request.path.startswith('/clusters') else '' }}" href="{{ url_for('ui.clusters') }}">Cụm K3s</a>
+      <a class="nav-link{{ ' active' if request.path.startswith('/clusters') else '' }}" href="{{ url_for('ui.clusters') }}">Cụm Kubernetes</a>
       {% endif %}
       <details class="sidebar-group" {{ 'open' if request.path.startswith('/projects') or request.path.startswith('/applications') else '' }}>
         <summary class="nav-link{{ ' active' if request.path.startswith('/projects') or request.path.startswith('/applications') else '' }}">Dự án</summary>

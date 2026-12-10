@@ -1,10 +1,10 @@
 {% extends 'base.html' %}{% block content %}
-<div class="d-flex justify-content-between align-items-center mb-3"><div><h1>Cụm K3s</h1><p class="text-muted">Cài và xem máy chủ trong cụm.</p></div><a class="btn btn-primary" href="{{ url_for('ui.cluster_install') }}">Cài K3s</a></div>
+<div class="d-flex justify-content-between align-items-center mb-3"><div><h1>Cụm Kubernetes</h1><p class="text-muted">Cài và xem máy chủ trong cụm.</p></div><a class="btn btn-primary" href="{{ url_for('ui.cluster_install') }}">Cài Kubernetes</a></div>
 {% set master_count = servers | selectattr('role', 'equalto', 'Master') | list | length %}
 {% set worker_count = servers | selectattr('role', 'equalto', 'Worker') | list | length %}
 {% set assigned_clusters = servers | selectattr('cluster_id') | map(attribute='cluster_id') | list %}
 {% set cluster_name = assigned_clusters[0] if assigned_clusters else none %}
-<div class="row g-4"><div class="col-lg-7"><div class="card soft-card"><div class="card-body p-4"><h4>{{ 'Cụm ' ~ (cluster_name | short_cluster_name) if cluster_name else 'Chưa có cụm K3s' }}</h4><p><span class="badge text-bg-secondary">Inventory</span> {{ master_count }} master / {{ worker_count }} worker{% if worker_count != 1 %}s{% endif %}</p>
+<div class="row g-4"><div class="col-lg-7"><div class="card soft-card"><div class="card-body p-4"><h4>{{ 'Cụm ' ~ (cluster_name | short_cluster_name) if cluster_name else 'Chưa có cụm Kubernetes' }}</h4><p><span class="badge text-bg-secondary">Inventory</span> {{ master_count }} master / {{ worker_count }} worker{% if worker_count != 1 %}s{% endif %}</p>
 <table class="table"><thead><tr><th>Node</th><th>IP</th><th>Vai trò</th><th>Cụm</th><th>Trạng thái</th></tr></thead><tbody>{% for s in servers %}<tr><td>{{ s.name }}</td><td>{{ s.ip }}</td><td>{{ s.role }}</td><td><span class="badge bg-info text-dark" title="{{ s.get('cluster_id') or '' }}">{{ s.get('cluster_id') | short_cluster_name }}</span></td><td>{{ s.status }}</td></tr>{% endfor %}</tbody></table>
 </div></div></div><div class="col-lg-5"><div class="card soft-card"><div class="card-body p-4"><h4>Các bước cài K3s</h4><p class="text-muted">Thực hiện bằng Ansible.</p>{% for step in steps %}<div class="timeline-item ms-4"><strong>{{ step.step }}</strong><p class="text-muted mb-1">{{ step.note }}</p><span class="badge text-bg-light">Chưa chạy</span></div>{% endfor %}</div></div></div></div>
 {% endblock %}

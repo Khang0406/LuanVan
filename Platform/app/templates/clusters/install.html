@@ -1,11 +1,11 @@
 {% extends 'base.html' %}{% block content %}
-<h1>Trình cài đặt Kubernetes bằng Ansible</h1>
+<h1>Cụm Kubernetes</h1>
 <p class="text-muted">Tạo cụm K3s mới hoặc thêm Worker vào cụm đang hoạt động.</p>
 
 <div class="row g-4">
   <div class="col-lg-8">
     <div class="card soft-card">
-      <div class="card-body p-4 mock-form">
+      <div class="card-body p-4">
         <form method="post">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           {% if servers %}
@@ -37,8 +37,8 @@
             <tbody>
               {% for s in servers %}
               <tr>
-                <td>
-                  <input class="form-check-input m-0" style="width: 1.1rem; height: 1.1rem; min-height: 0" type="checkbox"
+                <td class="server-select-column">
+                  <input class="form-check-input server-select-checkbox" type="checkbox"
                          id="cluster-select-{{ loop.index }}" name="server_ids" value="{{ s.id }}" aria-label="Chọn {{ s.name }}"
                          {% if s.id in selected_roles %}checked{% endif %}>
                 </td>
