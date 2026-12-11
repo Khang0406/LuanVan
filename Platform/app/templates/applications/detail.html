@@ -263,11 +263,12 @@
             <form method="post" action="{{ url_for('ui.application_network_update', application_id=app.id) }}" class="row g-2 mt-1">
               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
               <input type="hidden" name="service" value="{{ service.name }}">
-              {% set ingress_mode = service.get('ingress', {}).get('mode', 'custom') %}
-              <div class="col-md-5"><input class="form-control form-control-sm" name="hostname" value="{{ '' if ingress_mode == 'auto' else service.get('ingress', {}).get('host', '') }}" placeholder="Để trống nếu dùng URL tự động"></div>
-              <div class="col-md-3"><input class="form-control form-control-sm" name="path" value="{{ service.get('ingress', {}).get('path', '/') }}" placeholder="/"></div>
+              {% set ingress = service.get('ingress') or {} %}
+              {% set ingress_mode = ingress.get('mode', 'custom') %}
+              <div class="col-md-5"><input class="form-control form-control-sm" name="hostname" value="{{ '' if ingress_mode == 'auto' else ingress.get('host', '') }}" placeholder="Để trống nếu dùng URL tự động"></div>
+              <div class="col-md-3"><input class="form-control form-control-sm" name="path" value="{{ ingress.get('path', '/') }}" placeholder="/"></div>
               <div class="col-md-2 form-check pt-1">
-                <input class="form-check-input" type="checkbox" name="tls" id="tls-{{ service.name }}" {{ 'checked' if service.get('ingress', {}).get('tls', true) else '' }}>
+                <input class="form-check-input" type="checkbox" name="tls" id="tls-{{ service.name }}" {{ 'checked' if ingress.get('tls', true) else '' }}>
                 <label class="form-check-label small" for="tls-{{ service.name }}">HTTPS</label>
               </div>
               <div class="col-md-2"><button class="btn btn-outline-primary btn-sm w-100" type="submit">Lưu</button></div>

@@ -14,6 +14,7 @@ import os
 import shutil
 import sqlite3
 import uuid
+from contextlib import nullcontext
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -529,14 +530,19 @@ def upsert_application_record(
     path: Path | None = None,
     *,
     insert_only: bool = False,
+    sqlite_connection: sqlite3.Connection | None = None,
 ) -> bool:
-    """Persist one application without replacing unrelated application rows."""
-    if _use_postgres(path):
+    """Persist one application, leaving any supplied transaction to its caller."""
+    if sqlite_connection is not None:
+        transaction = nullcontext(sqlite_connection)
+    elif _use_postgres(path):
         return _pg_backend().upsert_application_record(
             application, path, insert_only=insert_only
         )
-    initialize_schema(path)
-    with _connect(path) as connection:
+    else:
+        initialize_schema(path)
+        transaction = _connect(path)
+    with transaction as connection:
         changed = _upsert_application(
             connection, application, insert_only=insert_only
         )

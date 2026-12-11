@@ -7,6 +7,7 @@ from typing import Any
 from app.config import BASE_DIR
 from app.delivery_store import list_applications as list_applications_from_db
 from app.delivery_store import (
+    database_path,
     migrate_default_json_state,
     replace_applications,
     upsert_application_record,
@@ -170,6 +171,21 @@ def save_application(updated_application: dict[str, Any]) -> None:
     updated_application["updated_at"] = _now()
     migrate_default_json_state()
     upsert_application_record(updated_application)
+
+
+def _project_delivery_connection():
+    from app.db import db
+
+    engine = db.session.get_bind()
+    orm_database = engine.url.database
+    if (
+        engine.dialect.name == "sqlite"
+        and orm_database
+        and Path(orm_database).resolve() == database_path().resolve()
+    ):
+        # The route reservation already holds SQLite's write lock on this file.
+        return db.session.connection().connection.driver_connection
+    return None
 
 
 def parse_env_map(raw_data: str) -> dict[str, str]:
@@ -821,7 +837,10 @@ def _create_application(
                 "Ready",
             )
 
-        if not upsert_application_record(application, insert_only=True):
+        sqlite_connection = _project_delivery_connection() if project_id is not None else None
+        if not upsert_application_record(
+            application, insert_only=True, sqlite_connection=sqlite_connection
+        ):
             raise ValueError(f"Application '{application_id}' đã tồn tại.")
         if project_id is not None:
             from app.db import db

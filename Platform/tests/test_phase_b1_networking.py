@@ -1,9 +1,13 @@
+import os
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import yaml
 from sqlalchemy.exc import IntegrityError
+from werkzeug.datastructures import MultiDict
 
 from app import create_app
 from app.db import db
@@ -29,6 +33,57 @@ class B1TestConfig:
 
 
 class PhaseB1NetworkingTests(unittest.TestCase):
+    def test_create_application_with_public_route_in_shared_sqlite_database(self):
+        from app.delivery_store import list_applications
+
+        with TemporaryDirectory() as directory:
+            database = Path(directory) / "app.db"
+            database_url = f"sqlite:///{database.as_posix()}"
+
+            class SharedSQLiteConfig(B1TestConfig):
+                SQLALCHEMY_DATABASE_URI = database_url
+
+            with patch.dict(os.environ, {
+                "DATABASE_URL": database_url,
+                "DELIVERY_DATABASE_PATH": str(database),
+                "PLATFORM_DATA_DIR": directory,
+                "CLUSTER_PUBLIC_IP": "35.197.137.78",
+            }):
+                app = create_app(SharedSQLiteConfig)
+                with app.app_context():
+                    admin = User.query.filter_by(role="Admin").first()
+                    project = Project.query.filter_by(slug="default-project").one()
+                    user_session, project_id = admin.fs_uniquifier, project.id
+
+                client = app.test_client()
+                with client.session_transaction() as browser_session:
+                    browser_session["_user_id"] = user_session
+                    browser_session["_fresh"] = True
+                    browser_session["active_project_id"] = project_id
+
+                self.assertEqual(client.get("/applications/new").status_code, 200)
+                with client.session_transaction() as browser_session:
+                    csrf_token = browser_session["_csrf_token"]
+                response = client.post("/applications/new", data=MultiDict([
+                    ("csrf_token", csrf_token),
+                    ("name", "shared-sqlite-web"),
+                    ("owner", "team"),
+                    ("github_url", "https://github.com/example/web.git"),
+                    ("service_names", "web"),
+                    ("service_ports", "80"),
+                    ("service_publics", "on"),
+                    ("service_auto_routes", "on"),
+                ]))
+                self.assertEqual(response.status_code, 302)
+                self.assertTrue(response.location.endswith("/applications/shared-sqlite-web"))
+
+                with app.app_context():
+                    created = next(item for item in list_applications() if item["id"] == "shared-sqlite-web")
+                    route = ApplicationRoute.query.filter_by(application_id=created["id"]).one()
+                    self.assertEqual(route.project_id, project_id)
+                    self.assertEqual(route.hostname, "shared-sqlite-web-web.35-197-137-78.nip.io")
+                    self.assertEqual(created["services"][0]["ingress"]["host"], route.hostname)
+
     def test_hostname_and_path_are_normalized(self):
         self.assertEqual(normalize_hostname(" App.Example.COM. "), "app.example.com")
         self.assertEqual(normalize_path("api/v1/"), "/api/v1")

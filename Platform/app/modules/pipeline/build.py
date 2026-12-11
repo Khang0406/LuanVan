@@ -15,6 +15,7 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+from xml.etree import ElementTree
 
 from app.config import BASE_DIR
 from app.json_store import mask_secrets
@@ -1067,7 +1068,11 @@ def build_docker_image(
     context = build_context or work_dir
     generated_dockerfile = None
     if dockerfile and dockerfile.is_file():
-        generated_dockerfile = _maven_build_dockerfile(dockerfile, context)
+        maven_dependencies = _maven_sibling_dependencies(context, work_dir)
+        generated_dockerfile = _maven_build_dockerfile(dockerfile, context, maven_dependencies)
+        if generated_dockerfile:
+            for index, dependency in enumerate(maven_dependencies):
+                args.extend(["--build-context", f"platform-maven-dependency-{index}={dependency}"])
 
     selected_dockerfile = generated_dockerfile or dockerfile
     if selected_dockerfile and selected_dockerfile.exists():
@@ -1085,7 +1090,48 @@ def build_docker_image(
     return success, output
 
 
-def _maven_build_dockerfile(dockerfile: Path, context: Path) -> Path | None:
+def _maven_sibling_dependencies(context: Path, repository: Path) -> list[Path]:
+    """Find local Maven artifacts declared by a service POM in the same repository."""
+    context = context.resolve()
+    repository = repository.resolve()
+    service_pom = context / "pom.xml"
+    if repository not in service_pom.resolve().parents or not service_pom.is_file():
+        return []
+
+    def coordinates(node: ElementTree.Element) -> tuple[str, str, str]:
+        return (
+            node.findtext("{*}groupId", "").strip(),
+            node.findtext("{*}artifactId", "").strip(),
+            node.findtext("{*}version", "").strip(),
+        )
+
+    try:
+        service = ElementTree.parse(service_pom).getroot()
+    except ElementTree.ParseError:
+        return []
+    declared = {
+        coordinates(dependency) for dependency in service.findall("{*}dependencies/{*}dependency")
+    }
+    if not declared:
+        return []
+
+    dependencies = []
+    for pom in sorted(context.parent.glob("*/pom.xml")):
+        module = pom.parent.resolve()
+        if module == context or repository not in module.parents or module not in pom.resolve().parents:
+            continue
+        try:
+            artifact = coordinates(ElementTree.parse(pom).getroot())
+        except ElementTree.ParseError:
+            continue
+        if all(artifact) and artifact in declared:
+            dependencies.append(module)
+    return dependencies
+
+
+def _maven_build_dockerfile(
+    dockerfile: Path, context: Path, dependencies: list[Path] | None = None
+) -> Path | None:
     """Build an uncommitted Maven JAR for Dockerfiles that copy target/*.jar.
 
     The generated Dockerfile lives outside the build context and is discarded
@@ -1102,9 +1148,15 @@ def _maven_build_dockerfile(dockerfile: Path, context: Path) -> Path | None:
         return f"COPY --from=platform-maven-build /platform-build/{match.group(1)} {match.group(2)}"
 
     transformed = copy_jar.sub(use_built_jar, content)
+    install_dependencies = "".join(
+        f"COPY --from=platform-maven-dependency-{index} . /platform-dependencies/{index}/\n"
+        f"RUN mvn -B -DskipTests -f /platform-dependencies/{index}/pom.xml install\n"
+        for index, _ in enumerate(dependencies or [])
+    )
     builder = (
         "FROM maven:3.9-eclipse-temurin-21 AS platform-maven-build\n"
         "WORKDIR /platform-build\n"
+        f"{install_dependencies}"
         "COPY . .\n"
         "RUN mvn -B -DskipTests package\n\n"
     )

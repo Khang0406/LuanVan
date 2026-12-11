@@ -9,6 +9,9 @@ import signal
 import socket
 import threading
 import uuid
+from contextlib import nullcontext
+
+from flask import Flask
 
 from app.delivery_store import claim_next_pipeline_run, migrate_default_json_state
 from app.modules.pipeline.engine import (
@@ -21,7 +24,10 @@ LOGGER = logging.getLogger("platform.pipeline-worker")
 
 
 class PipelineWorker:
-    def __init__(self, *, poll_interval: float = 2.0, worker_id: str = "") -> None:
+    def __init__(
+        self, *, poll_interval: float = 2.0, worker_id: str = "", app: Flask | None = None
+    ) -> None:
+        self.app = app
         self.poll_interval = max(0.1, poll_interval)
         self.worker_id = worker_id or (
             f"{socket.gethostname()}-{os.getpid()}-{uuid.uuid4().hex[:8]}"
@@ -47,7 +53,8 @@ class PipelineWorker:
         if not run:
             return False
         LOGGER.info("Claimed pipeline %s.", run["id"])
-        _run_pipeline_safely(run)
+        with self.app.app_context() if self.app is not None else nullcontext():
+            _run_pipeline_safely(run)
         LOGGER.info("Finished pipeline %s.", run["id"])
         return True
 
@@ -71,7 +78,9 @@ def main() -> None:
         level=os.getenv("LOG_LEVEL", "INFO").upper(),
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
     )
-    worker = PipelineWorker(poll_interval=args.poll_interval)
+    from app import create_app
+
+    worker = PipelineWorker(poll_interval=args.poll_interval, app=create_app())
     signal.signal(signal.SIGTERM, worker.stop)
     signal.signal(signal.SIGINT, worker.stop)
     if args.once:
