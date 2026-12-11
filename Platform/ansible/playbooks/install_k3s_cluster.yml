@@ -191,3 +191,10 @@
 - name: Deploy Prometheus + Grafana monitoring stack
   import_playbook: install_monitoring_stack.yml
   tags: [new_cluster]
+
+# TLS is part of a newly provisioned cluster because every public application
+# Ingress references a cert-manager ClusterIssuer. Adding workers skips this
+# phase through the existing --skip-tags new_cluster behavior.
+- name: Install cert-manager and Let's Encrypt issuers
+  import_playbook: install_cert_manager.yml
+  tags: [new_cluster]

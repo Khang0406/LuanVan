@@ -1,7 +1,7 @@
 ---
 - name: Install cert-manager and Let's Encrypt issuers on K3s
-  hosts: localhost
-  connection: local
+  hosts: masters
+  become: true
   gather_facts: false
   vars:
     cert_manager_version: "v1.21.3"
@@ -17,6 +17,7 @@
     - name: Install pinned cert-manager release including CRDs
       ansible.builtin.command:
         argv:
+          - k3s
           - kubectl
           - apply
           - -f
@@ -26,22 +27,22 @@
 
     - name: Wait for cert-manager controller
       ansible.builtin.command:
-        argv: [kubectl, rollout, status, deployment/cert-manager, -n, cert-manager, --timeout=180s]
+        argv: [k3s, kubectl, rollout, status, deployment/cert-manager, -n, cert-manager, --timeout=180s]
       changed_when: false
 
     - name: Wait for cert-manager webhook
       ansible.builtin.command:
-        argv: [kubectl, rollout, status, deployment/cert-manager-webhook, -n, cert-manager, --timeout=180s]
+        argv: [k3s, kubectl, rollout, status, deployment/cert-manager-webhook, -n, cert-manager, --timeout=180s]
       changed_when: false
 
     - name: Wait for cert-manager cainjector
       ansible.builtin.command:
-        argv: [kubectl, rollout, status, deployment/cert-manager-cainjector, -n, cert-manager, --timeout=180s]
+        argv: [k3s, kubectl, rollout, status, deployment/cert-manager-cainjector, -n, cert-manager, --timeout=180s]
       changed_when: false
 
     - name: Configure Let's Encrypt staging and production ClusterIssuers
       ansible.builtin.command:
-        argv: [kubectl, apply, -f, -]
+        argv: [k3s, kubectl, apply, -f, -]
         stdin: |
           apiVersion: cert-manager.io/v1
           kind: ClusterIssuer
@@ -81,7 +82,7 @@
 
     - name: Show installation status
       ansible.builtin.command:
-        argv: [kubectl, get, pods, -n, cert-manager]
+        argv: [k3s, kubectl, get, pods, -n, cert-manager]
       register: cert_manager_status
       changed_when: false
 

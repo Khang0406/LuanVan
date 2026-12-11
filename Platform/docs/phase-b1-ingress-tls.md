@@ -73,12 +73,12 @@ Cluster K3s 1.34 dùng cert-manager `v1.21.3`, là bản được ghim để tri
 
 ```bash
 export ACME_EMAIL="admin@example.com"
-ansible-playbook ansible/playbooks/install_cert_manager.yml
+ansible-playbook -i ansible/inventories/generated/cluster.ini ansible/playbooks/install_cert_manager.yml
 kubectl get pods -n cert-manager
 kubectl get clusterissuer
 ```
 
-Playbook tạo cả `letsencrypt-staging` và `letsencrypt-prod`; Platform mặc định dùng production. Có thể kiểm thử staging bằng:
+Playbook cài cert-manager vào cụm được chọn qua kubeconfig của Master và tạo cả `letsencrypt-staging` lẫn `letsencrypt-prod`. Khi tạo cụm mới, `install_k3s_cluster.yml` tự chạy bước này sau khi K3s và monitoring sẵn sàng; khi chỉ thêm Worker, bước này được bỏ qua. Platform mặc định dùng production. Có thể kiểm thử staging bằng:
 
 ```bash
 export CERT_MANAGER_CLUSTER_ISSUER=letsencrypt-staging
