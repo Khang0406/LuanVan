@@ -42,6 +42,15 @@
         </select>
       </div>
       {% endif %}
+      {% if show_action_group|default(false) %}
+      <div class="col-md-3">
+        <label class="form-label small" for="filter-action-group">Nhóm thao tác</label>
+        <select class="form-select form-select-sm" id="filter-action-group" name="action_group">
+          <option value="">Tất cả nhóm</option>
+          {% for value, label in action_groups %}<option value="{{ value }}" {{ 'selected' if filters.action_group == value else '' }}>{{ label }}</option>{% endfor %}
+        </select>
+      </div>
+      {% endif %}
       {% if show_job_type|default(false) %}
       <div class="col-md-2">
         <label class="form-label small" for="filter-job-type">Loại tác vụ</label>
@@ -58,5 +67,14 @@
         <a class="btn btn-outline-secondary btn-sm" href="{{ url_for(filter_endpoint) }}">Xóa lọc</a>
       </div>
     </div>
+    {% if show_action_search|default(false) %}
+    <details class="mt-2" {{ 'open' if action else '' }}>
+      <summary class="small text-muted">Tìm mã thao tác cụ thể</summary>
+      <div class="mt-2 col-md-4">
+        <label class="form-label small" for="filter-action-exact">Mã thao tác</label>
+        <input class="form-control form-control-sm" id="filter-action-exact" name="action" value="{{ action }}" placeholder="Ví dụ: APPLICATION_DEPLOY" maxlength="100">
+      </div>
+    </details>
+    {% endif %}
   </div>
 </form>

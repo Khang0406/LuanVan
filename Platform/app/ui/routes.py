@@ -113,6 +113,7 @@ from app.registry_credentials import (
 
 from .mock_data import INSTALL_STEPS
 from .activity_filters import matches, paginate, selected_filters
+from .audit_actions import ACTION_GROUPS, action_group
 
 ui_bp = Blueprint("ui", __name__)
 
@@ -1875,6 +1876,8 @@ def monitoring_ack_alert(alert_id):
 def audit():
     project = _require_active_project_permission(AUDIT_READ)
     filters = selected_filters(statuses={"SUCCESS", "FAILED", "WARNING"})
+    group = request.args.get("action_group", "").strip()
+    filters["action_group"] = group if group in {key for key, _ in ACTION_GROUPS} else ""
     projects = list_accessible_projects(current_user)
     selected_project_id = _activity_project_id(filters, project, projects)
     project_names = {str(item.id): item.name for item in projects}
@@ -1890,10 +1893,10 @@ def audit():
         str(log.get("metadata", {}).get("project_id")), "Hệ thống"
     )} for log in logs]
     actors = sorted({str(log.get("user") or "") for log in logs if log.get("user")})
-    actions = sorted({str(log.get("action") or "") for log in logs if log.get("action")})
     action = request.args.get("action", "").strip()[:100]
     logs = [log for log in logs if (
         (not action or log.get("action") == action)
+        and (not filters["action_group"] or action_group(str(log.get("action") or "")) == filters["action_group"])
         and matches(filters, status=str(log.get("result") or ""),
                     actor=str(log.get("user") or ""),
                     timestamp=str(log.get("created_at") or log.get("time") or ""))
@@ -1901,7 +1904,8 @@ def audit():
     logs, page, pages, total = paginate(logs)
     return render_template("audit.html", logs=logs, project=project,
                            filters=filters, projects=projects, actors=actors,
-                           actions=actions, action=action, page=page, pages=pages, total=total)
+                           action_groups=ACTION_GROUPS, action=action,
+                           page=page, pages=pages, total=total)
 
 
 # ---------------------------------------------------------------------------

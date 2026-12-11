@@ -7,7 +7,8 @@
   <span class="badge text-bg-light">{{ total }} sự kiện</span>
 </div>
 {% set filter_endpoint = 'ui.audit' %}
-{% set show_action = true %}
+{% set show_action_group = true %}
+{% set show_action_search = true %}
 {% set status_options = [('SUCCESS', 'Thành công'), ('FAILED', 'Thất bại'), ('WARNING', 'Cảnh báo')] %}
 {% include '_activity_filter_form.html' %}
 
